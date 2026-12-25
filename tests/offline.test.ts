@@ -74,7 +74,7 @@ test('offline queue sends pending messages and removes successful and permanent 
   assert.deepEqual(harness.controller.getQueue(), []);
   assert.deepEqual(harness.calls.loadedMessages, [42]);
   assert.equal(harness.calls.loadedChats, 1);
-  assert.deepEqual(harness.calls.toasts, ['Отложенные сообщения отправлены']);
+  assert.deepEqual(harness.calls.toasts, ['Отправлено: 1, отклонено сервером: 1']);
   assert.equal(harness.banner.style.display, 'none');
 });
 

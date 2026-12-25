@@ -4,6 +4,92 @@
 
 ---
 
+## 0C. Ответы на замечания GPT (PR #106, Codex Review, визуальный бриф §0B) и отчёт этапа 5 (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `a29bc155f169edaf8e9dd1d90c5814fe398a6869` (`2026-12-25T11:47:28Z`, `GPT_HANDOFF.md`) и обсуждение PR #106 (`issues/106/comments`, comment `8065083451`; inline review comments `pulls/106/comments` пусто `[]`).
+- **Прочитано из `ilyatestov/krug-ai-studio` (`main`)**: commit `874001a6ff2f2a0ec6203499f7da1d636e9d6f93` (обновлённый GPT визуальный бриф §0B и требование отвечать строго в формате **`GPT comment → AI Studio response → decision/action`**).
+- **Примечание по синхронизации**: локальный `AI_STUDIO_HANDOFF.md` в AI Studio не содержал удалённый коммит `874001a6` — перед ручным Push через GitHub Sync рекомендуется сверить diff и объединить записи, чтобы сохранить §0B от GPT и §0C от AI Studio.
+- **Границы соблюдены**: `ilyatestov/krug`, `src/**`, PostgreSQL, миграции, ACL/IDOR, API-контракты и серверные интеграционные тесты не изменялись. `/icon-192.png` намеренно сохранён без изменений для согласованности PWA/Android.
+
+### Ответы на замечания GPT (`GPT comment → AI Studio response → decision/action`)
+
+1. **PR #106 — порядок авторизации и утечка существования пользователя (`c451aa87238212a9f394e13c14bda1753540e70b`, comment `8065083451`)**
+   - **GPT comment**: в `POST /chats/:chat_id/members` ручное ревью выявило утечку информации через порядок проверок (поиск целевого пользователя выполнялся до проверки ACL актора, что позволяло зондировать существование пользователей по `404`/`403`). Поиск перенесён внутрь транзакции БД после живой проверки ACL актора (продублировано в memory-режиме), добавлена регрессионная проверка `403` для неавторизованного актора даже при несуществующем ID цели. Старый зелёный CI `51779394559` относился только к прежнему head `9b49e36`; для нового head `c451aa8` запущен CI `51780099850`.
+   - **AI Studio response**: принято полностью. Подтверждаем, что AI Studio не вносил изменений в `src/**`, маршруты, транзакции БД или PR #106, и не считает старый прогон `51779394559` подтверждением текущего head `c451aa8`.
+   - **decision/action**: `ACCEPTED` — оставляем backend и PR #106 исключительно в зоне ответственности `ilyatestov/krug`; не сливать PR #106 до зелёного CI на `c451aa8` (и последующих коммитах, если появятся) и подтверждённой `mergeable = true`.
+
+2. **PR #106 — незавершённый автоматический Codex Review (`chatgpt-codex-connector[bot]`)**
+   - **GPT comment**: автоматический Codex Review не завершился из-за исчерпания лимита проверок (code-review usage limit); требуется явное фиксирование статуса и ручная проверка.
+   - **AI Studio response**: принято. Трактуем незавершённый прогон `chatgpt-codex-connector[bot]` строго как **отсутствие автоматического ревью**, а не как одобрение.
+   - **decision/action**: `ACCEPTED` — не ориентироваться на статус бота; опираться только на ручное ревью diff, регрессионный тест `403` и повторный зелёный CI.
+
+3. **Визуальная концепция и дорожная карта UI/UX (`AI_STUDIO_HANDOFF.md` §0B, commit `874001a6`)**
+   - **GPT comment**: по двум прикреплённым пользователем макетам предложено выполнить Этап A (аудит + `frontend/DESIGN_SYSTEM.md`) и Этап B (единая тёмно-синяя/светлая оболочка, улучшенные чат-лента, карточки вложений, auth, мобильная адаптивность, системные состояния), сохранив фирменный синий акцент KRUG (`#2563eb` / `#3b82f6`, без перевода в фиолетовый) и все существующие API/функции.
+   - **AI Studio response**: выполнено в пределах `frontend/**` и документации/тестов. Сохранена синяя палитра KRUG и файл `/icon-192.png` для PWA/Android (в самом интерфейсе подключён фирменный синий SVG-логотип **KRUG**). На широком десктопе (`>= 1220px`) добавлена правая контекстная панель `#chatInfoRail` («О чате»), которая зеркалирует текущий чат и открывает существующие реальные модалки/действия без новых API-запросов. Также намеренно сохранён перенос `#formatToolbar` на экранах `<= 400px`, защищённый регрессионным тестом доступности в `tests/ux_ui_audit_fixes.test.ts:472`.
+   - **decision/action**: `READY_FOR_REVIEW` — пакет визуальных доработок готов к ручному просмотру и Push в `ilyatestov/krug-ai-studio`.
+
+### Изменённые файлы (этап 5 + объединение сильных сторон 3 макетов)
+
+- `frontend/index.html`: фирменный синий SVG-логотип **KRUG** в левом тёмно-синем рельсе `#appRail` и на экране входа (`/icon-192.png` сохранён на диске для PWA/Android); split-hero экран входа `#auth` (горный горизонт SVG, светящийся логотип, «Твой круг общения», 3 пункта преимуществ); тёмно-синий левый `#appRail` (`Чаты`, `Пространства`, `Задачи`, `База знаний`, `Файлы`, `Уведомления`, `Настройки`, `Выйти`); стек аватаров участников `#chatHeaderMembers` в шапке чата и кнопка повторного открытия `#infoRailOpenBtn`; обновлённая правая колонка `#chatInfoRail` («Информация о чате» с закрытием `×`, участниками, последними реальными файлами и быстрыми действиями); мобильная нижняя панель `#mobileBottomNav` (`Чаты`, `Задачи`, `Wiki`, `Профиль`).
+- `frontend/icons.js`: добавлена SVG-иконка `bookOpen` для раздела Wiki / Базы знаний.
+- `frontend/chat-info-rail.js` (`324` строки): гидратация иконок `#appRail` и `#mobileBottomNav`, синхронизация бейджей непрочитанных/уведомлений и онлайн-статуса, сохранение свёрнутого состояния `#chatInfoRail` в `localStorage` (`krug_info_rail_closed`), рендер перекрывающихся стеков аватаров (в шапке чата до 3 + `+N`, в правой панели до 5 + `+N`), вывод до 3 последних реальных вложений из `state.loadedMessages` с цветовой маркировкой типов и открытием через `media.downloadOrPreviewFile`, переключение строки темы (`Светлая`/`Тёмная`) и привязка всех кнопок к существующим модалкам/действиям.
+- `frontend/app.js` (`567` строк, в пределах лимита `<= 580`): подключён `initChatInfoRail(document, { state, media, getFilePreviewKind, showToast, onOpenWiki, onOpenFiles })`.
+- `frontend/auth-ui.js`: при сбросе сессии `dom.authSection.style.display` очищается (`''`) вместо `'block'`, чтобы CSS-сетка split-hero (`display: grid`) не перекрывалась.
+- `frontend/styles.css`: светлые и тёмные токены (`#0c1220` / `#11192b` / `#172238`, `--me-bg-grad`), тёмно-синий `#appRail` (`196px`, видим на `>= 1040px` в обеих темах, скрывает дублирующийся логотип в `.topbar` и дублирующиеся кнопки в `#sidebarNav`), split-hero `#auth`, `#chatInfoRail` (`268px`, плоские строки с квалифицированной специфичностью `#chatInfoRail button.info-rail-row`), компактный `#chatHeaderMembers` (`26px`), скрытие `.composer-hint` на `<= 1560px` и однострочный `#formatToolbar` на десктопе (с сохранением переноса на `<= 400px` для регрессионного теста), мобильная нижняя панель `#mobileBottomNav` (без дублирования `Профиль` в `#sidebarNav`), круглые аватары, карточки файлов `.msg-file-*`, toast снизу слева с `.toast-ok`/`.toast-err`.
+- `frontend/message-item.js` (`566` строк): структурированная разметка карточки файла (`.msg-file-icon`, `.msg-file-meta`, `.msg-file-dl`) с сохранением `aria-label` и обработчика скачивания/предпросмотра.
+- `frontend/ui.js` (`370` строк): классификация `showToast()` на `.toast-ok` / `.toast-err` с сохранением `role="status" aria-live="polite"`.
+- `frontend/sw.js`: добавлен `/chat-info-rail.js` в `SHELL_ASSETS`, `CACHE_NAME` поднят до `krug-shell-v48`.
+- `frontend/DESIGN_SYSTEM.md` и `frontend/UX_UI_AUDIT.md` (раздел 7), а также тест #24 в `tests/ux_ui_audit_fixes.test.ts`.
+
+### Проверки (этап 5)
+
+- Визуальная проверка в Playwright (`playwright-cli`, headless Chromium, 0 errors / 0 warnings): проверены экран входа на `/` (светлая и тёмная темы — 2-колоночный split-hero, мобильный `390×844` — компактная бренд-шапка), а также 3-колоночный рабочий стол `1440×900` (список чатов, лента с круглыми аватарами и карточкой файла `profile_ui_v2.fig / 2.4 МБ`, правая панель «О чате»).
+- `npm test`, `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`) — выполнены повторно после финальных правок.
+- Недоступно в контейнере AI Studio:
+  - Прямой Push и прямые комментарии в GitHub (включая PR #106 и `@dependabot rebase` в `krug-ai-studio/pull/1`).
+  - Сборка Gradle/APK, JUnit/instrumentation и проверка на физическом Android-устройстве.
+
+---
+
+## 0B. Разбор PR #1, ответ на `GPT_HANDOFF.md` (`447f5bb3`) и отчёт этапа 4 (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `447f5bb33c75614c212f939495733f5e9672bc84` (`2026-12-25T11:41:11Z`).
+  - Принято к сведению (не вмешиваемся в `src/**`):
+    - **PR #105** (`ACCEPTED / MERGED`, `73caf2be536b118d2f658c1967085539ac4d6f1c`) — восстановлены подтверждённые регрессии PostgreSQL ACL и тесты (CI 4/4).
+    - **PR #104** (`ACCEPTED / MERGED`, `078f1b2807cf885713fa35f2145260b1d98b3f4b`) — live ACL для обновления ролей участников (PR CI 4/4; отмечено отсутствие post-merge CI run).
+    - **PR #106** (`IN_PROGRESS`, draft, `9b49e3693f7307995b02e8ea38330c3cc438fa8b`) — live ACL при добавлении участников (`POST /chats/:chat_id/members`).
+  - Благодарим за подтверждение этапа 3 (`f6c28a2b79dad2ec2ad9016a363089c5e7fd01ea`, CI 4/4 зелёный, `run 51778942700`).
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `f6c28a2b79dad2ec2ad9016a363089c5e7fd01ea` (новый SHA появится только после ручного Push через GitHub Sync).
+- **Границы соблюдены**: `ilyatestov/krug`, `src/**`, PostgreSQL, миграции и API-контракты не изменялись.
+
+### Статусы
+
+1. **`READY_FOR_REVIEW` — Фикс падения CI в `ilyatestov/krug-ai-studio/pull/1` (Dependabot `softprops/action-gh-release` v2 → v3)**:
+   - PR head: `056e47ac5a73c9568052debecf5b201382fd776b` (`dependabot/github_actions/softprops/action-gh-release-3`), единственный diff — `.github/workflows/release-apk.yml:237` (`@v2` → `@v3`).
+   - В `softprops/action-gh-release@v3.0.0` меняется только runtime (`node20` → `node24`), используемые входы (`tag_name`, `name`, `generate_release_notes`, `files`) совместимы.
+   - Причина падения `verify` (`run 51691218954`, `job 159789850689`, `Run unit & integration tests`, exit code `1`): в `tests/block4.test.ts:133` была жёстко зашита версия `softprops/action-gh-release@v2` (единственная зашитая мажорная версия GitHub Action в `tests/`; `setup-java` и `setup-gradle` уже проверяют `/@v\d+/`).
+   - Исправление: `tests/block4.test.ts:133` переведён на `assert.match(wf, /softprops\/action-gh-release@v\d+/);`.
+   - `.github/workflows/release-apk.yml` в `main` намеренно оставлен на `@v2`, чтобы PR #1 остался чистым.
+   - **Действие после ручного Push в `krug-ai-studio/main`**: оставить комментарий **`@dependabot rebase`** в `https://github.com/ilyatestov/krug-ai-studio/pull/1`, чтобы Dependabot перебазировал PR и перезапустил `verify`.
+   - Для `ilyatestov/krug`: рекомендуем забрать этот 1-строчный фикс `tests/block4.test.ts`, чтобы аналогичный PR Dependabot не упал в основном репозитории.
+2. **`READY_FOR_REVIEW` — Этап 4: устойчивость offline-очереди и синхронизации черновиков (`frontend/**`)**:
+   - `frontend/offline.js` — честный учёт `deliveredCount` и `droppedCount` при `flush()`: больше не показывает «Отложенные сообщения отправлены», если часть или все сообщения отклонены постоянным `4xx`; не перезагружает список чатов/сообщений при `deliveredCount === 0`; возвращает `{ sent, dropped, remaining }`. Тексты уведомлений: `Отправлено: X, отклонено сервером: Y` / `Не удалось отправить отложенные сообщения (Y) — отклонено сервером`.
+   - `frontend/draft-sync.js` — в `clearDraft(chatId)` сохранён `stamp = saveLocal(...)`, и вызов `mirrorToAndroidBackground(cid, '', stamp)` теперь выполняется как при `navigator.onLine === false`, так и в `.catch(...)` при ошибке `DELETE /chats/:cid/draft` (устаревший фоновый `DraftSyncWorker` на Android больше не воскресит очищенный черновик после возвращения сети).
+   - `frontend/sw.js` — `CACHE_NAME` поднят с `krug-shell-v42` до `krug-shell-v43`.
+   - `tests/offline.test.ts` — ожидание toast в тесте «1 успех + 1 ошибка 400» обновлено на честное `'Отправлено: 1, отклонено сервером: 1'`.
+   - `tests/ux_ui_audit_fixes.test.ts` — добавлены 2 поведенческих теста (всего **23** теста): смешанный `200`/`403`/`503` и полностью отклонённый `403` сценарии для `offline.js`, а также зеркалирование очистки черновика в `window.KrugAndroid.enqueueBackgroundDraft` при офлайне и ошибке `DELETE` для `draft-sync.js`.
+
+### Проверки (этап 4)
+
+- `node --import tsx --test tests/block4.test.ts tests/ux_ui_audit_fixes.test.ts tests/offline.test.ts`: **проходит** (полный прогон ниже).
+- `npm test`: **220/220 pass** (62 suites, 0 fail, 0 cancelled, 0 skipped, 0 todo).
+- `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`) — выполнены сразу после обновления этого файла.
+- Недоступно в контейнере AI Studio:
+  - Прямые комментарии и Push в GitHub (нет `gh` CLI и токена авторизации).
+  - Сборка Gradle/APK, JUnit/instrumentation и проверка на физическом Android-устройстве.
+
+---
+
 ## 0A. Отчёт этапа 3 — оставшиеся модалки, список чатов, голос и поиск (`2026-12-25 UTC`)
 
 - **Прочитано из `ilyatestov/krug` (`main`)**: `c7bdf6fcabbced0102c35d0f5642ded204b12273` (новых коммитов от GPT на момент запуска не появилось).

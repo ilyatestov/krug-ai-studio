@@ -130,7 +130,7 @@ describe('Block 4: Android APK Project, Adaptive Icons, Bridge & GitHub Releases
     assert.match(wf, /gradle\/actions\/setup-gradle@v\d+/);
     assert.ok(wf.includes('assembleDebug assembleRelease'));
     assert.ok(wf.includes('krug-android-apk-build-log'));
-    assert.ok(wf.includes('softprops/action-gh-release@v2'));
+    assert.match(wf, /softprops\/action-gh-release@v\d+/);
     assert.ok(wf.includes('ANDROID_KEYSTORE_BASE64'));
 
     const proguard = fs.readFileSync(path.join(androidDir, 'app/proguard-rules.pro'), 'utf-8');

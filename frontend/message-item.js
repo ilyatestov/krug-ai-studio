@@ -5,7 +5,7 @@ import {
   isSafeHttpUrl,
   renderSafeMarkdownHtml,
 } from './format.js';
-import { setButtonIcon } from './icons.js';
+import { createIcon, setButtonIcon } from './icons.js';
 import { wireInlineConfirm } from './ui.js';
 import {
   createAvatarElement,
@@ -213,7 +213,23 @@ export function createMessageItemBuilder({
       const fileBtn = document.createElement('button');
       fileBtn.type = 'button';
       fileBtn.className = 'secondary sm msg-file-btn';
-      fileBtn.textContent = `${m.file.filename} (${formatBytes(m.file.size)})`;
+      fileBtn.setAttribute('aria-label', `${m.file.filename} (${formatBytes(m.file.size)})`);
+      const iconBox = document.createElement('span');
+      iconBox.className = 'msg-file-icon';
+      iconBox.appendChild(createIcon('fileText', 18));
+      const metaBox = document.createElement('span');
+      metaBox.className = 'msg-file-meta';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'msg-file-name';
+      nameEl.textContent = m.file.filename;
+      const sizeEl = document.createElement('span');
+      sizeEl.className = 'msg-file-size tabular-nums';
+      sizeEl.textContent = formatBytes(m.file.size);
+      metaBox.append(nameEl, sizeEl);
+      const dlBox = document.createElement('span');
+      dlBox.className = 'msg-file-dl';
+      dlBox.appendChild(createIcon('arrowDown', 15));
+      fileBtn.append(iconBox, metaBox, dlBox);
       fileBtn.addEventListener('click', () => media.downloadOrPreviewFile(m.file, previewSupported));
       div.appendChild(fileBtn);
     }

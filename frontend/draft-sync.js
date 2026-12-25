@@ -81,11 +81,14 @@ export function createDraftSyncController({
       clearTimeout(prevTimer);
       timers.delete(cid);
     }
-    saveLocal(cid, '', new Date().toISOString());
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const stamp = saveLocal(cid, '', new Date().toISOString());
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      mirrorToAndroidBackground(cid, '', stamp);
+      return;
+    }
     void api(`/chats/${cid}/draft?client_id=${encodeURIComponent(clientId)}`, {
       method: 'DELETE',
-    }).catch(() => {});
+    }).catch(() => mirrorToAndroidBackground(cid, '', stamp));
   }
 
   function applyRemoteDraft(chatId, text, updatedAt) {

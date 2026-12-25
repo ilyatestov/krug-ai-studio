@@ -1116,4 +1116,147 @@ describe('UX/UI Audit Fixes & Regressions', () => {
       (globalThis as { document?: unknown }).document = prevDoc;
     }
   });
+
+  it('offline.js: distinguishes delivered vs 4xx-rejected messages instead of claiming dropped messages were sent', async () => {
+    const { createOfflineQueueController } = await import('../frontend/offline.js');
+    let stored = [
+      { id: '1', chatId: 10, payload: { body: 'ok' } },
+      { id: '2', chatId: 10, payload: { body: 'forbidden' } },
+      { id: '3', chatId: 10, payload: { body: 'retry' } },
+    ];
+    const toasts: string[] = [];
+    let refreshedMessages = 0;
+    let refreshedChats = 0;
+    const ctrl = createOfflineQueueController({
+      api: async (_url: string, opts?: { body?: string }) => {
+        const body = JSON.parse(opts?.body || '{}').body;
+        if (body === 'forbidden') {
+          throw Object.assign(new Error('Нет прав'), { status: 403 });
+        }
+        if (body === 'retry') {
+          throw Object.assign(new Error('Временно недоступен'), { status: 503 });
+        }
+        return { id: 99 };
+      },
+      queueStore: {
+        read: () => stored.slice(),
+        enqueue: (_u: number, chatId: number, payload: { body: string }) => {
+          stored.push({ id: String(stored.length + 1), chatId, payload });
+          return stored.slice();
+        },
+        remove: (_u: number, ids: string[]) => {
+          stored = stored.filter((i) => !ids.includes(i.id));
+          return stored.slice();
+        },
+      },
+      getCurrentUser: () => ({ id: 1 }),
+      getCurrentChatId: () => 10,
+      loadMessages: async () => { refreshedMessages += 1; },
+      loadChats: async () => { refreshedChats += 1; },
+      showToast: (m: string) => toasts.push(m),
+      banner: null,
+      navigatorRef: { onLine: true },
+      windowRef: undefined,
+    });
+
+    const summary = await ctrl.flush();
+    assert.deepEqual(summary, { sent: 1, dropped: 1, remaining: 1 });
+    assert.equal(refreshedMessages, 1);
+    assert.equal(refreshedChats, 1);
+    assert.equal(toasts[0], 'Отправлено: 1, отклонено сервером: 1');
+
+    // All-rejected queue must NOT claim messages were delivered or trigger unnecessary reloads
+    stored = [{ id: '4', chatId: 10, payload: { body: 'forbidden' } }];
+    toasts.length = 0;
+    const summary2 = await ctrl.flush();
+    assert.deepEqual(summary2, { sent: 0, dropped: 1, remaining: 0 });
+    assert.equal(refreshedMessages, 1);
+    assert.equal(refreshedChats, 1);
+    assert.equal(toasts[0], 'Не удалось отправить отложенные сообщения (1) — отклонено сервером');
+  });
+
+  it('draft-sync.js: mirrors empty draft clear to Android DraftSyncWorker when offline or DELETE fails', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const mirrored: Array<[number, string, string, string]> = [];
+    (globalThis as { window?: unknown }).window = {
+      KrugAndroid: {
+        enqueueBackgroundDraft(chatId: number, text: string, updatedAt: string, clientId: string) {
+          mirrored.push([chatId, text, updatedAt, clientId]);
+        },
+      },
+    };
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    try {
+      const { createDraftSyncController } = await import('../frontend/draft-sync.js');
+      const ctrl = createDraftSyncController({
+        state: { currentUser: { id: 1 }, currentChatId: 42 },
+        dom: {},
+        api: async () => { throw new Error('network error'); },
+        actions: {},
+        storage,
+      });
+
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+      ctrl.clearDraft(42);
+      assert.equal(mirrored.length, 1);
+      assert.equal(mirrored[0][0], 42);
+      assert.equal(mirrored[0][1], '');
+
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+      ctrl.clearDraft(42);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(mirrored.length, 2);
+      assert.equal(mirrored[1][0], 42);
+      assert.equal(mirrored[1][1], '');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+  });
+
+  it('stage 5 visual polish: semantic toast tone, circular avatars, structured file cards, and DESIGN_SYSTEM.md', async () => {
+    const { doc, body } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { showToast } = await import('../frontend/ui.js');
+      showToast('Сообщение отправлено');
+      const okToast = body.querySelector('.toast');
+      assert.ok(okToast);
+      assert.equal(okToast?.textContent, 'Сообщение отправлено');
+      assert.match(String(okToast?.className || ''), /\btoast-ok\b/);
+
+      showToast('Не удалось отправить файл');
+      const errToast = body.querySelector('.toast');
+      assert.ok(errToast);
+      assert.equal(errToast?.textContent, 'Не удалось отправить файл');
+      assert.match(String(errToast?.className || ''), /\btoast-err\b/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    const msgItem = fs.readFileSync(path.join(FRONTEND_DIR, 'message-item.js'), 'utf8');
+    const designDoc = fs.readFileSync(path.join(FRONTEND_DIR, 'DESIGN_SYSTEM.md'), 'utf8');
+
+    assert.match(css, /\.avatar\s*\{[^}]*border-radius:\s*999px;/);
+    assert.match(css, /\.msg-file-icon\s*\{/);
+    assert.match(css, /\.msg-file-dl\s*\{/);
+    assert.match(css, /\.toast\.toast-ok\s*\{/);
+    assert.match(css, /\.toast\.toast-err\s*\{/);
+    assert.ok(msgItem.includes("import { createIcon, setButtonIcon } from './icons.js';"));
+    assert.ok(msgItem.includes("msg-file-icon"));
+    assert.ok(msgItem.includes("msg-file-name"));
+    assert.ok(msgItem.includes("msg-file-size"));
+    assert.ok(msgItem.includes("msg-file-dl"));
+    assert.ok(designDoc.includes('--accent'));
+    assert.ok(designDoc.includes('999px'));
+  });
 });
+

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'krug-shell-v42';
+const CACHE_NAME = 'krug-shell-v48';
 const MEDIA_CACHE_NAME = 'krug-media-v1';
 const MAX_MEDIA_CACHE_ENTRIES = 60;
 const MAX_MEDIA_CACHE_BYTES = 5 * 1024 * 1024;
@@ -15,6 +15,7 @@ const SHELL_ASSETS = [
   '/calls-quality.js',
   '/calls-ui.js',
   '/chat-header.js',
+  '/chat-info-rail.js',
   '/chat-list.js',
   '/composer.js',
   '/draft-sync.js',

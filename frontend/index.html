@@ -34,8 +34,20 @@
     <button id="mobileBackBtn" class="ghost sm" type="button" aria-label="Назад к чатам">← Чаты</button>
     <button id="sidebarToggleBtn" class="ghost sm icon-btn hidden" type="button" title="Показать или скрыть список чатов" aria-label="Показать или скрыть список чатов" aria-pressed="false"></button>
     <div class="brand-wrap">
-      <img class="brand-logo" src="/icon-192.png" alt="Круг" width="28" height="28">
-      <span class="brand-title">Круг</span>
+      <svg class="brand-emblem" viewBox="0 0 40 40" width="28" height="28" aria-hidden="true">
+        <defs>
+          <linearGradient id="krugBrandGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="48%" stop-color="#3b82f6"/>
+            <stop offset="100%" stop-color="#1d4ed8"/>
+          </linearGradient>
+        </defs>
+        <path d="M20 4C11.16 4 4 10.62 4 18.78c0 3.7 1.48 7.08 3.92 9.67L6.3 35.1a1.1 1.1 0 0 0 1.45 1.28l7.32-2.76c1.56.44 3.22.68 4.93.68 8.84 0 16-6.62 16-14.78S28.84 4 20 4Z" fill="url(#krugBrandGrad)"/>
+        <circle cx="14.2" cy="18.8" r="2.2" fill="#ffffff"/>
+        <circle cx="20" cy="18.8" r="2.2" fill="#ffffff"/>
+        <circle cx="25.8" cy="18.8" r="2.2" fill="#ffffff"/>
+      </svg>
+      <span class="brand-title">KRUG</span>
       <button id="wsStatus" type="button" class="ws-state off hidden" role="status" title="Нажмите для переподключения">Офлайн</button>
     </div>
   </div>
@@ -50,34 +62,70 @@
 </header>
 
 <section id="auth" role="form" aria-label="Форма входа">
-  <div class="auth-hero">
-    <img src="/icon-192.png" alt="Круг" width="42" height="42">
-    <div>
-      <h2>Добро пожаловать в Круг</h2>
-      <p class="auth-subtitle">Командный и корпоративный мессенджер</p>
+  <div class="auth-brand-pane">
+    <svg class="auth-horizon" viewBox="0 0 480 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="krugRidgeBack" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e40af" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#091224" stop-opacity="0.95"/>
+        </linearGradient>
+        <linearGradient id="krugRidgeFront" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#172554" stop-opacity="0.65"/>
+          <stop offset="100%" stop-color="#060c18" stop-opacity="1"/>
+        </linearGradient>
+      </defs>
+      <circle cx="96" cy="54" r="1.4" fill="#93c5fd" opacity="0.55"/>
+      <circle cx="172" cy="36" r="1" fill="#e0f2fe" opacity="0.45"/>
+      <circle cx="348" cy="48" r="1.5" fill="#93c5fd" opacity="0.5"/>
+      <circle cx="412" cy="84" r="1.1" fill="#e0f2fe" opacity="0.4"/>
+      <path d="M0 176 L72 132 L148 164 L232 106 L316 154 L398 118 L480 158 L480 260 L0 260 Z" fill="url(#krugRidgeBack)"/>
+      <path d="M0 206 L94 168 L184 198 L286 152 L386 194 L480 168 L480 260 L0 260 Z" fill="url(#krugRidgeFront)"/>
+    </svg>
+    <div class="auth-brand-inner">
+      <div class="auth-logo-glow">
+        <svg viewBox="0 0 40 40" width="60" height="60" aria-hidden="true">
+          <path d="M20 4C11.16 4 4 10.62 4 18.78c0 3.7 1.48 7.08 3.92 9.67L6.3 35.1a1.1 1.1 0 0 0 1.45 1.28l7.32-2.76c1.56.44 3.22.68 4.93.68 8.84 0 16-6.62 16-14.78S28.84 4 20 4Z" fill="url(#krugBrandGrad)"/>
+          <circle cx="14.2" cy="18.8" r="2.2" fill="#ffffff"/>
+          <circle cx="20" cy="18.8" r="2.2" fill="#ffffff"/>
+          <circle cx="25.8" cy="18.8" r="2.2" fill="#ffffff"/>
+        </svg>
+      </div>
+      <div class="auth-wordmark">KRUG</div>
+      <p class="auth-tagline">Твой круг общения — быстрый и защищённый командный мессенджер</p>
+      <ul class="auth-features" aria-label="Преимущества">
+        <li><span class="auth-check" aria-hidden="true">✓</span>Приватность и E2EE</li>
+        <li><span class="auth-check" aria-hidden="true">✓</span>Чаты, файлы, звонки и задачи</li>
+        <li><span class="auth-check" aria-hidden="true">✓</span>Работает офлайн и на Android</li>
+      </ul>
     </div>
   </div>
-  <label for="u">Имя пользователя</label>
-  <input id="u" autocomplete="username" placeholder="latin_name">
-  <label for="p">Пароль</label>
-  <div class="password-field">
-    <input id="p" type="password" autocomplete="current-password" placeholder="Минимум 6 символов">
-    <button id="togglePassBtn" type="button" class="password-toggle" aria-label="Показать пароль" aria-pressed="false" title="Показать пароль"></button>
+  <div class="auth-form-pane">
+    <div class="auth-hero">
+      <h2>Добро пожаловать в Круг</h2>
+      <p class="auth-subtitle">Войдите в аккаунт или создайте новый</p>
+    </div>
+    <label for="u">Имя пользователя</label>
+    <input id="u" autocomplete="username" placeholder="latin_name">
+    <label for="p">Пароль</label>
+    <div class="password-field">
+      <input id="p" type="password" autocomplete="current-password" placeholder="Минимум 6 символов">
+      <button id="togglePassBtn" type="button" class="password-toggle" aria-label="Показать пароль" aria-pressed="false" title="Показать пароль"></button>
+    </div>
+    <div id="totpWrap" class="hidden">
+      <label for="totp">Код 2FA (TOTP)</label>
+      <input id="totp" inputmode="numeric" placeholder="6 цифр">
+    </div>
+    <div class="auth-actions">
+      <button id="loginBtn" type="button">Войти</button>
+      <button id="regBtn" type="button" class="secondary">Создать аккаунт</button>
+    </div>
+    <div id="oauthProvidersBox" class="stack">
+      <div class="auth-divider">или</div>
+      <button id="googleLoginBtn" type="button" class="secondary">Войти через Google</button>
+      <div id="extraOAuthBtns" class="stack"></div>
+    </div>
+    <p id="authErr" role="alert"></p>
   </div>
-  <div id="totpWrap" class="hidden">
-    <label for="totp">Код 2FA (TOTP)</label>
-    <input id="totp" inputmode="numeric" placeholder="6 цифр">
-  </div>
-  <div class="auth-actions">
-    <button id="loginBtn" type="button">Войти</button>
-    <button id="regBtn" type="button" class="secondary">Регистрация</button>
-  </div>
-  <div id="oauthProvidersBox" class="stack">
-    <div class="auth-divider">или</div>
-    <button id="googleLoginBtn" type="button" class="secondary">Войти через Google</button>
-    <div id="extraOAuthBtns" class="stack"></div>
-  </div>
-  <p id="authErr" role="alert"></p>
 </section>
 <footer class="auth-footer" aria-label="О приложении">
   <span>Круг</span>
@@ -90,6 +138,58 @@
 </footer>
 
 <div id="app" aria-hidden="true">
+  <nav id="appRail" aria-label="Разделы приложения">
+    <div class="rail-brand">
+      <svg class="rail-brand-logo" viewBox="0 0 40 40" width="30" height="30" aria-hidden="true">
+        <path d="M20 4C11.16 4 4 10.62 4 18.78c0 3.7 1.48 7.08 3.92 9.67L6.3 35.1a1.1 1.1 0 0 0 1.45 1.28l7.32-2.76c1.56.44 3.22.68 4.93.68 8.84 0 16-6.62 16-14.78S28.84 4 20 4Z" fill="url(#krugBrandGrad)"/>
+        <circle cx="14.2" cy="18.8" r="2.2" fill="#ffffff"/>
+        <circle cx="20" cy="18.8" r="2.2" fill="#ffffff"/>
+        <circle cx="25.8" cy="18.8" r="2.2" fill="#ffffff"/>
+      </svg>
+      <div class="rail-brand-meta">
+        <span class="rail-brand-name">KRUG</span>
+        <span id="railOnlineLabel" class="rail-online-label">Онлайн</span>
+      </div>
+    </div>
+    <div class="rail-group">
+      <button id="railChatsBtn" type="button" class="rail-item active" aria-current="page">
+        <span class="rail-item-icon" data-rail-icon="messageSquare"></span>
+        <span class="rail-item-label">Чаты</span>
+        <span id="railUnreadBadge" class="rail-badge tabular-nums hidden">0</span>
+      </button>
+      <button id="railWorkspacesBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="grid"></span>
+        <span class="rail-item-label">Пространства</span>
+      </button>
+      <button id="railTasksBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="checkSquare"></span>
+        <span class="rail-item-label">Задачи</span>
+      </button>
+      <button id="railWikiBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="bookOpen"></span>
+        <span class="rail-item-label">База знаний</span>
+      </button>
+      <button id="railFilesBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="layers"></span>
+        <span class="rail-item-label">Файлы</span>
+      </button>
+    </div>
+    <div class="rail-footer">
+      <button id="railNotifBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="bell"></span>
+        <span class="rail-item-label">Уведомления</span>
+        <span id="railNotifBadge" class="rail-badge rail-badge-alert tabular-nums hidden">0</span>
+      </button>
+      <button id="railSettingsBtn" type="button" class="rail-item">
+        <span class="rail-item-icon" data-rail-icon="settings"></span>
+        <span class="rail-item-label">Настройки</span>
+      </button>
+      <button id="railLogoutBtn" type="button" class="rail-item rail-item-muted">
+        <span class="rail-item-icon" data-rail-icon="logout"></span>
+        <span class="rail-item-label">Выйти</span>
+      </button>
+    </div>
+  </nav>
   <aside id="sidebar" aria-label="Список чатов">
     <div id="sidebarTools">
       <div class="sidebar-search-row">
@@ -134,6 +234,7 @@
           <div id="chatHeaderMeta" class="tabular-nums"></div>
         </div>
       </div>
+      <div id="chatHeaderMembers" class="header-member-stack hidden" role="button" tabindex="0" title="Участники чата" aria-label="Участники чата"></div>
       <div id="chatHeaderActions">
         <button id="sharedMediaBtn" type="button" class="secondary sm icon-btn" title="Медиа, файлы, голосовые и ссылки" aria-label="Медиа и файлы чата"></button>
         <button id="selectModeBtn" type="button" class="secondary sm icon-btn" title="Выделить сообщения" aria-label="Выделить сообщения"></button>
@@ -142,6 +243,7 @@
         <button id="searchToggleBtn" type="button" class="secondary sm icon-btn" title="Поиск сообщений (/)" aria-label="Поиск сообщений"></button>
         <button id="membersBtn" type="button" class="secondary sm icon-btn" title="Участники" aria-label="Участники"></button>
         <button id="chatSettingsBtn" type="button" class="secondary sm icon-btn" title="Настройки чата" aria-label="Настройки чата"></button>
+        <button id="infoRailOpenBtn" type="button" class="secondary sm icon-btn info-rail-open-btn hidden" title="Показать информацию о чате" aria-label="Показать информацию о чате"></button>
       </div>
     </div>
     <div id="pinnedBanner" role="region" aria-label="Закрепленное сообщение">
@@ -240,6 +342,59 @@
       </form>
     </div>
   </main>
+  <aside id="chatInfoRail" aria-label="Информация о чате">
+    <div class="info-rail-top">
+      <div class="info-rail-header">Информация о чате</div>
+      <button id="infoRailCloseBtn" type="button" class="ghost sm icon-btn info-rail-close" title="Скрыть панель" aria-label="Скрыть панель информации о чате"></button>
+    </div>
+    <div class="info-rail-hero">
+      <span id="infoRailAvatar" class="avatar tone-0 lg" aria-hidden="true">К</span>
+      <div id="infoRailTitle" class="info-rail-title">Выберите чат</div>
+      <div id="infoRailMeta" class="info-rail-meta tabular-nums"></div>
+    </div>
+    <div class="info-rail-block">
+      <div class="info-rail-block-head">
+        <span id="infoRailMembersLabel" class="info-rail-block-title">Участники</span>
+        <button id="infoRailMembersAllBtn" type="button" class="info-rail-link">Все ›</button>
+      </div>
+      <div id="infoRailMembersStack" class="member-avatar-stack"></div>
+    </div>
+    <div class="info-rail-block">
+      <div class="info-rail-block-head">
+        <span class="info-rail-block-title">Файлы</span>
+        <button id="infoRailFilesAllBtn" type="button" class="info-rail-link">Все ›</button>
+      </div>
+      <div id="infoRailFilesList" class="info-rail-files"></div>
+    </div>
+    <div class="info-rail-section">
+      <div class="info-rail-section-title">Быстрые действия</div>
+      <button id="infoRailTasksRow" type="button" class="secondary info-rail-row"></button>
+      <button id="infoRailScheduleRow" type="button" class="secondary info-rail-row"></button>
+      <button id="infoRailMuteRow" type="button" class="secondary info-rail-row"></button>
+      <button id="infoRailPinRow" type="button" class="secondary info-rail-row"></button>
+      <button id="infoRailSettingsRow" type="button" class="secondary info-rail-row"></button>
+      <button id="infoRailThemeRow" type="button" class="secondary info-rail-row"></button>
+    </div>
+  </aside>
+  <nav id="mobileBottomNav" aria-label="Мобильная навигация">
+    <button id="mobNavChatsBtn" type="button" class="mob-nav-btn active">
+      <span class="mob-nav-icon" data-mob-icon="messageSquare"></span>
+      <span>Чаты</span>
+      <span id="mobUnreadBadge" class="mob-nav-badge tabular-nums hidden">0</span>
+    </button>
+    <button id="mobNavTasksBtn" type="button" class="mob-nav-btn">
+      <span class="mob-nav-icon" data-mob-icon="checkSquare"></span>
+      <span>Задачи</span>
+    </button>
+    <button id="mobNavWikiBtn" type="button" class="mob-nav-btn">
+      <span class="mob-nav-icon" data-mob-icon="bookOpen"></span>
+      <span>Wiki</span>
+    </button>
+    <button id="mobNavProfileBtn" type="button" class="mob-nav-btn">
+      <span class="mob-nav-icon" data-mob-icon="user"></span>
+      <span>Профиль</span>
+    </button>
+  </nav>
 </div>
 
 <div id="lightboxOverlay" class="hidden" role="dialog" aria-modal="true" aria-label="Просмотр изображения">

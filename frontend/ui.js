@@ -1,7 +1,10 @@
 export function showToast(text) {
   document.querySelectorAll('.toast').forEach((el) => el.remove());
   const t = document.createElement('div');
-  t.className = 'toast';
+  const s = String(text || '');
+  const isErr = /ошибк|не удалось|некоррект|невалид|отклонен|запрещ|офлайн|превыш/i.test(s);
+  const isOk = !isErr && /отправлен|сохранен|скопирован|добавлен|обновлен|включен|закреплен|готов|успеш|создан|очищен/i.test(s);
+  t.className = `toast${isErr ? ' toast-err' : isOk ? ' toast-ok' : ''}`;
   t.setAttribute('role', 'status');
   t.setAttribute('aria-live', 'polite');
   t.textContent = text;

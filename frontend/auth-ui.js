@@ -108,7 +108,7 @@ export function createAuthController({
     dom.appEl.classList.remove('chat-open');
     if (dom.mainEl) dom.mainEl.classList.add('no-chat');
     dom.mobileBackBtn.classList.remove('visible');
-    dom.authSection.style.display = 'block';
+    dom.authSection.style.display = '';
     dom.authSection.setAttribute('aria-hidden', 'false');
     dom.logoutBtn.classList.add('hidden');
     dom.adminBtn.classList.add('hidden');

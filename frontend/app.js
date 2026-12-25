@@ -47,6 +47,7 @@ import { createChatController } from './chat-header.js';
 import { createAuthController } from './auth-ui.js';
 import { createCallController } from './calls.js';
 import { createRealtimeEventHandler } from './realtime-events.js';
+import { initChatInfoRail } from './chat-info-rail.js';
 
 const state = createAppState(window.location.search);
 const dom = getDomRefs(document);
@@ -524,6 +525,42 @@ if (
   srvAuthBtn.addEventListener('click', () => window.KrugAndroid.openServerSettings());
   dom.authSection.appendChild(srvAuthBtn);
 }
+
+initChatInfoRail(document, {
+  state,
+  media,
+  getFilePreviewKind,
+  showToast,
+  onOpenWiki: () => {
+    const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId))
+      || (state.workspaces || [])[0];
+    if (!ws) {
+      dom.workspaceManageBtn?.click();
+      return;
+    }
+    void openWorkspaceWikiModal({
+      workspaceId: ws.id, workspaceName: ws.name, api, getAuthHeaders, state,
+      formatTime, openModal, closeModal, showToast,
+      onOpenChat: (chatId) => void chatController.selectChat(chatId),
+    });
+  },
+  onOpenFiles: () => {
+    const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId));
+    if (ws) {
+      void openWorkspaceMediaModal({
+        workspaceId: ws.id, workspaceName: ws.name, api,
+        fetchFileBlob: media.fetchFileBlob, thumbUrlCache: media.thumbUrlCache,
+        formatTime, openModal, closeModal, showToast,
+        onOpenLightbox: lightbox.openLightbox,
+        onJumpToChatMessage: (chatId, msgId) => void feed.jumpToChatMessage(chatId, msgId),
+      });
+    } else if (state.currentChatId) {
+      dom.sharedMediaBtn?.click();
+    } else {
+      dom.workspaceManageBtn?.click();
+    }
+  },
+});
 
 auth.loadOAuthProviders();
 auth.initSession();

@@ -70,6 +70,8 @@ export function createOfflineQueueController({
     flushPromise = (async () => {
       const snapshot = [...queue];
       const sentIds = [];
+      let deliveredCount = 0;
+      let droppedCount = 0;
 
       for (const item of snapshot) {
         try {
@@ -78,6 +80,7 @@ export function createOfflineQueueController({
             body: JSON.stringify(item.payload),
           });
           sentIds.push(item.id);
+          deliveredCount += 1;
         } catch (error) {
           if (
             error &&
@@ -88,6 +91,7 @@ export function createOfflineQueueController({
             error.status !== 429
           ) {
             sentIds.push(item.id);
+            droppedCount += 1;
           } else {
             break;
           }
@@ -96,15 +100,24 @@ export function createOfflineQueueController({
 
       if (sentIds.length > 0) {
         queue = queueStore.remove(userId, sentIds);
-        const chatId = getCurrentChatId();
-        if (chatId) void loadMessages(chatId);
-        void loadChats();
-        if (queue.length === 0) {
+        if (deliveredCount > 0) {
+          const chatId = getCurrentChatId();
+          if (chatId) void loadMessages(chatId);
+          void loadChats();
+        }
+        if (droppedCount > 0) {
+          showToast(
+            deliveredCount > 0
+              ? `Отправлено: ${deliveredCount}, отклонено сервером: ${droppedCount}`
+              : `Не удалось отправить отложенные сообщения (${droppedCount}) — отклонено сервером`
+          );
+        } else if (queue.length === 0 && deliveredCount > 0) {
           showToast('Отложенные сообщения отправлены');
         }
       }
 
       updateBanner();
+      return { sent: deliveredCount, dropped: droppedCount, remaining: queue.length };
     })().finally(() => {
       flushPromise = null;
     });

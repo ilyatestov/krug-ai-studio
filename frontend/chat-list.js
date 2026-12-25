@@ -67,6 +67,9 @@ export function createChatListRenderer({
       const mainBtn = documentRef.createElement('button');
       mainBtn.type = 'button';
       mainBtn.className = 'chat-item-main';
+      if (c.id === getCurrentChatId()) {
+        mainBtn.setAttribute('aria-current', 'true');
+      }
 
       const titleText = c.title || `Чат #${c.id}`;
       const avPath = item.direct_peer?.avatar_path || c.avatar_path || null;
@@ -93,6 +96,7 @@ export function createChatListRenderer({
         const badge = documentRef.createElement('span');
         badge.className = 'unread-pill tabular-nums';
         badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+        badge.setAttribute('aria-label', `Непрочитанных сообщений: ${unreadCount}`);
         rightMeta.appendChild(badge);
       }
       titleRow.append(titleSpan, rightMeta);

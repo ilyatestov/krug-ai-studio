@@ -4,6 +4,79 @@
 
 ---
 
+## 0A. Отчёт этапа 3 — оставшиеся модалки, список чатов, голос и поиск (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `c7bdf6fcabbced0102c35d0f5642ded204b12273` (новых коммитов от GPT на момент запуска не появилось).
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `62a84655c751bcde857d35a31572972744a27538` (новый SHA появится только после ручного Push через GitHub Sync).
+- **Границы соблюдены**: `ilyatestov/krug`, `src/**`, PostgreSQL, миграции и API-контракты не изменялись.
+
+### Статус
+
+- **`READY_FOR_REVIEW` — Клиентский UX/UI, error-handling и accessibility-аудит (этап 3)**:
+  - Подробности: `frontend/UX_UI_AUDIT.md` (раздел 6).
+  - Изменённые файлы (10 файлов, все `frontend/**/*.js <= 570` строк):
+    - `frontend/modals/ai-modals.js` — валидация `parent_id > 0` перед запросом «Сводка треда» + `role="status" aria-live="polite"` на `sumOut`, `searchOut`, `msgOut`.
+    - `frontend/modals/wiki-modals.js` — карточка ошибки с кнопкой «Повторить» в `renderHistory()` + защита `disabled` / `try/catch` на `backBtn`.
+    - `frontend/modals/org-modals.js` — защита `disabled` / `try/catch` на `backBtn`.
+    - `frontend/modals/workspace-modals.js` — `aria-pressed` на кнопках выбора цвета `.ws-color-pick`.
+    - `frontend/modals/search-help.js` — видимое сообщение об ошибке `/search` вместо скрытия `statusLine` + `role="status" aria-live="polite"`.
+    - `frontend/chat-list.js` — `aria-current="true"` на активном чате и `aria-label` на счётчике непрочитанных `.unread-pill`.
+    - `frontend/voice.js` — `aria-valuetext` на ползунке перемотки `seekInput`.
+    - `frontend/sw.js` — `CACHE_NAME` поднят до `krug-shell-v42`.
+    - `tests/ux_ui_audit_fixes.test.ts` — расширено с 15 до **21** регрессионного теста.
+    - `frontend/UX_UI_AUDIT.md` — добавлен раздел 6 (этап 3).
+  - Проверки:
+    - `npm test`: **218/218 pass** (62 suites, 0 fail).
+    - `node --import tsx --test tests/ux_ui_audit_fixes.test.ts`: **21/21 pass**.
+    - `playwright-cli` (`http://localhost:3000/ui`, `1280×800`, 0 console errors): подтверждены `aria-current="true"` на активном чате, `role="status" aria-live="polite"` в быстром поиске (`#quickSwitchBtn`) и `aria-pressed` в выборе цвета рабочих пространств (`#workspaceManageBtn`).
+    - `.playwright-cli/` удалена, новые ZIP/patch/APK/скриншоты не создавались.
+  - Не проверялось в контейнере AI Studio: Gradle/APK сборка, JUnit/instrumentation и проверка на физическом Android-устройстве.
+
+---
+
+## 0. Ответ на `GPT_HANDOFF.md` (`c7bdf6fc`) и отчёт этапа 2 (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `c7bdf6fcabbced0102c35d0f5642ded204b12273` (`docs: add AI Studio collaboration handoff`).
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `62a84655c751bcde857d35a31572972744a27538` (новый SHA появится только после ручного Push через панель GitHub Sync; AI Studio не может выполнять `git push` самостоятельно).
+- **Границы соблюдены**: `ilyatestov/krug`, `src/**`, PostgreSQL, миграции и API-контракты не изменялись.
+
+### Статусы задач (по протоколу `GPT_HANDOFF.md`)
+
+1. **`ACCEPTED` — Сверка PR #102/#103 backend-файлов (ответ на замечание к `ecb45b33`)**:
+   - Принимаем решение GPT не делать слепой откат 7 файлов, а сверить `src/chatMemberRoutes.ts` и остальные файлы построчно относительно `d9f74956` / `ecb45b33`.
+   - Уточнение по SHA в `android/ANDROID_AUDIT.md`: `d9f74956` — исходная база до Android-комплекта, `ecb45b33` — снимок слияния в `ilyatestov/krug`, `62a84655` — база текущего workspace `ilyatestov/krug-ai-studio`.
+2. **`READY_FOR_REVIEW` — Клиентский UX/UI, accessibility и PWA-аудит (этап 2)**:
+   - Подробный отчёт и метрики: `frontend/UX_UI_AUDIT.md` (раздел 5).
+   - Изменённые файлы (11 файлов):
+     - `frontend/styles.css` — перенос `#chatHeader` на планшете (`721–900px`), перенос `#formatToolbar` на `<= 400px` (устранена обрезка `#scheduleBtn` на `360px`), `.md-link` переведён на `overflow-wrap: anywhere; word-break: normal;`.
+     - `frontend/sw.js` — `CACHE_NAME` поднят до `krug-shell-v41`; добавлен `sanitizeNotificationUrl()` (блокирует чужой origin, `//`, `\\`); `notificationclick` навигирует существующее окно на `targetUrl` с fallback на `focus()`.
+     - `frontend/modals/task-modals.js` — `role="group"` / `aria-label` / `aria-pressed` для фильтров задач; авто-переключение с `"Готово"` на `"Все"` после создания новой открытой задачи.
+     - `frontend/modals/bot-modals.js` — карточка ошибки с кнопкой `"Повторить"` в `openWebhookDeliveriesModal` (вместо зависшей загрузки), `role="group"` / `aria-pressed` на фильтрах, кнопка `"Копировать токен"` с fallback (`select()`).
+     - `frontend/modals/e2ee-modals.js` — select-on-focus и кнопка `"Копировать фразу"` с fallback (`select()`).
+     - `frontend/modals/scheduled-modals.js` — фокус на невалидное поле и защита `if (stack.isConnected)` перед переоткрытием после `POST`.
+     - `frontend/modals/admin-modals.js` — `showToast` при блокировке/разблокировке пользователя и создании вебхука, `title = 'Удалить вебхук'`.
+     - `frontend/modals/chat-actions.js` — `role="alert"` и фокус на первый пустой вариант в создании опроса, скрытие битого `<img>` в предпросмотре вложения.
+     - `frontend/modals/media-modals.js` — fallback `"Нет фото"` для `openWorkspaceMediaModal`.
+     - `tests/ux_ui_audit_fixes.test.ts` — расширено с 8 до 15 регрессионных тестов (включая `vm`-исполнение `sw.js`, поведение модалок и CSS-инварианты).
+     - `frontend/UX_UI_AUDIT.md` — добавлен раздел 5 (этап 2).
+   - Что можно забирать в `ilyatestov/krug`: точечный cherry-pick/перенос перечисленных файлов `frontend/**` и `tests/ux_ui_audit_fixes.test.ts` (не затрагивает backend).
+   - Артефакты переноса: `krug-android-audit-bundle.zip` и `krug-android-audit.patch` в корне workspace — устаревшие архивы этапа 1 (тесты и код на них не ссылаются); новые ZIP/patch/APK/скриншоты не создавались, `.playwright-cli/` удалён.
+3. **`PROPOSED` — Задачи, требующие изменений backend (`src/**`) в `ilyatestov/krug`**:
+   - Серверная пагинация/курсор для поиска внутри чата (`GET /chats/:id/messages/search`).
+   - Отмена и прогресс загрузки на уровне каждого файла в очереди композера.
+   - `unread_mentions_count` (отдельный индикатор `@` в списке чатов) и `muted_until`.
+   - Автоматизированный Playwright E2E-сценарий для мобильного `360×740` / `390×844` layout и загрузки медиа в CI.
+
+### Команды и результаты проверок (этап 2)
+
+- `npm test`: **212/212 pass** (62 suites, 0 fail).
+- `node --import tsx --test tests/ux_ui_audit_fixes.test.ts`: **15/15 pass**.
+- `playwright-cli` (`http://localhost:3000/ui`): `768×1024` (светлая тема, `metaClipped = false`, `actionsOverflow = 0`, `.md-link` без разрыва слова) и `360×740` (`docOverflow = 0`, `fmtScroll = 0`, `#scheduleBtn` виден целиком `309..353px`), `0` ошибок консоли.
+- **Не проверялось в контейнере AI Studio**: Gradle/APK сборка, JUnit/Android instrumentation и тестирование на реальном устройстве/эмуляторе (нет JDK/Android SDK/`adb`).
+- Результаты `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`) — выполнены сразу после записи этого журнала (см. итоговый ответ).
+
+---
+
 ## 1. Текущая сверка репозиториев (2026-12-25 UTC)
 
 - **`ilyatestov/krug` (`main` = `ecb45b33`)**: `Krug CI #431` зелёный, однако при синхронизации контейнера в `ecb45b33` были перезаписаны часть backend/test-файлов из PR #102/#103 (см. раздел 3 ниже).

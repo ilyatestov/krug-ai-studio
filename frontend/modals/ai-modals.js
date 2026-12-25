@@ -129,16 +129,24 @@ export async function openAiToolsModal({
         threadBtn.disabled = !canSummarize;
         const sumOut = document.createElement('div');
         sumOut.className = 'muted-text';
+        sumOut.setAttribute('role', 'status');
+        sumOut.setAttribute('aria-live', 'polite');
         sumOut.style.whiteSpace = 'pre-wrap';
 
         const runSummary = async (mode) => {
           if (dailyBtn.disabled || threadBtn.disabled) return;
+          const parentId = Number(parentInp.value || 0);
+          if (mode === 'thread' && (!Number.isInteger(parentId) || parentId <= 0)) {
+            showToast('Укажите ID сообщения для сводки треда');
+            parentInp.focus();
+            return;
+          }
           dailyBtn.disabled = true;
           threadBtn.disabled = true;
           sumOut.textContent = 'Готовлю сводку…';
           try {
             const payload =
-              mode === 'thread' ? { mode: 'thread', parent_id: Number(parentInp.value || 0) } : { mode: 'daily' };
+              mode === 'thread' ? { mode: 'thread', parent_id: parentId } : { mode: 'daily' };
             const res = await api(`/ai/chats/${currentChatId}/summary`, {
               method: 'POST',
               body: JSON.stringify(payload),
@@ -178,6 +186,8 @@ export async function openAiToolsModal({
       searchBtn.disabled = !canSearch;
       const searchOut = document.createElement('div');
       searchOut.className = 'stack';
+      searchOut.setAttribute('role', 'status');
+      searchOut.setAttribute('aria-live', 'polite');
 
       const runSemanticSearch = async () => {
         if (searchBtn.disabled) return;
@@ -276,6 +286,8 @@ export async function openAiToolsModal({
       trBtn.disabled = !canTranslate;
       const msgOut = document.createElement('div');
       msgOut.className = 'muted-text';
+      msgOut.setAttribute('role', 'status');
+      msgOut.setAttribute('aria-live', 'polite');
       msgOut.style.whiteSpace = 'pre-wrap';
 
       trnBtn.addEventListener('click', async () => {

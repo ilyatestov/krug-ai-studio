@@ -270,11 +270,15 @@ export function buildVoicePlayerElement({ file, durationSec, fetchFileBlob, thum
     if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
       const pct = Math.min(100, Math.max(0, Math.round((audio.currentTime / audio.duration) * 100)));
       seekInput.value = String(pct);
+      const timeLabel = `${formatVoiceDuration(audio.currentTime)} / ${formatVoiceDuration(audio.duration)}`;
+      seekInput.setAttribute('aria-valuetext', timeLabel);
       updateBars(pct);
-      timeEl.textContent = `${formatVoiceDuration(audio.currentTime)} / ${formatVoiceDuration(audio.duration)}`;
+      timeEl.textContent = timeLabel;
     } else if (knownDuration > 0) {
+      const timeLabel = formatVoiceDuration(knownDuration);
+      seekInput.setAttribute('aria-valuetext', timeLabel);
       updateBars(Number(seekInput.value) || 0);
-      timeEl.textContent = formatVoiceDuration(knownDuration);
+      timeEl.textContent = timeLabel;
     }
   };
 

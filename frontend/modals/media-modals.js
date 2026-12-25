@@ -289,6 +289,12 @@ export async function openWorkspaceMediaModal({
           const img = document.createElement('img');
           img.alt = item.file.filename || '';
           img.referrerPolicy = 'no-referrer';
+          const showTileFallback = () => {
+            img.style.display = 'none';
+            tile.textContent = 'Нет фото';
+            tile.classList.add('muted-text');
+          };
+          img.addEventListener('error', showTileFallback);
           const cached = thumbUrlCache.get(item.file.id);
           if (cached) {
             img.src = cached;
@@ -299,7 +305,7 @@ export async function openWorkspaceMediaModal({
                 thumbUrlCache.set(item.file.id, url);
                 img.src = url;
               })
-              .catch(() => {});
+              .catch(showTileFallback);
           }
           tile.appendChild(img);
           tile.addEventListener('click', () => {

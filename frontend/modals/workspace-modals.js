@@ -161,9 +161,14 @@ export async function openWorkspacesModal({
         cb.className = `ws-color-pick${hex === activeColor ? ' active' : ''}`;
         cb.style.backgroundColor = hex;
         cb.setAttribute('aria-label', `Цвет ${hex}`);
+        cb.setAttribute('aria-pressed', hex === activeColor ? 'true' : 'false');
         cb.addEventListener('click', () => {
           activeColor = hex;
-          colorBtns.forEach((b) => b.classList.toggle('active', b === cb));
+          colorBtns.forEach((b) => {
+            const isActive = b === cb;
+            b.classList.toggle('active', isActive);
+            b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+          });
         });
         colorsRow.appendChild(cb);
         return cb;

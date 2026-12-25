@@ -58,3 +58,92 @@
 2. **Отображение прогресса и отмены загрузки на уровне каждого файла в очереди/композере (`AbortController` + endpoint отзыва/очистки незавершённых вложений)** — сейчас отмена через XHR возможна только для текущей одиночной отправки.
 3. **Серверный признак `muted_until` и предпросмотр непрочитанных при наведении/в списке чатов с разделением личных @упоминаний (`unread_mentions_count`)** — позволит показать отдельный индикатор `@` в списке чатов на десктопе и мобильном.
 4. **Отдельный E2E-прогон Playwright с моком/тестовыми загрузками медиа** в `tests/e2e/` для автоматического прогона мобильного `390×844` layout в CI.
+
+---
+
+## 5. Этап 2 — доаудит планшета, узких экранов, модальных окон и PWA (`2026-12-25 UTC`)
+
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `62a84655c751bcde857d35a31572972744a27538`
+- **Сверка с `ilyatestov/krug` (`main`)**: `c7bdf6fcabbced0102c35d0f5642ded204b12273` (`GPT_HANDOFF.md`)
+- **Область**: строго клиентские файлы (`frontend/**`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`). Backend (`src/**`), PostgreSQL и API-контракты не изменялись.
+
+### Исправленные дефекты этапа 2
+
+1. **P1 — Узкий экран `360×740`: обрезка кнопки `#scheduleBtn` в `#formatToolbar` (`frontend/styles.css`)**
+   - На `360px` горизонтальный скролл панели форматирования срезал иконку часов `#scheduleBtn` у правого края.
+   - Исправление: в `@media (max-width: 400px)` `#formatToolbar` переносится в две строки (`flex-wrap: wrap; overflow-x: visible;`), `.format-btns` занимает первую строку, `.format-toolbar-right` — вторую с выравниванием по правому краю и верхним разделителем.
+2. **P1 — Планшет `768×1024`: обрезка счётчика участников в `#chatHeader` (`frontend/styles.css`)**
+   - При ширине рабочей области `500px` строка `"Группа · участников: 64 · онлайн: 1"` обрезалась до появления числа.
+   - Исправление: добавлено `@media (max-width: 900px) and (min-width: 721px)` с переносом `#chatHeader` в две строки (`.chat-header-left` и `#chatHeaderActions` по `100%`).
+3. **P1 — Зависший лоадер и отсутствие `aria-pressed`/копирования в `frontend/modals/bot-modals.js`**
+   - В `openWebhookDeliveriesModal` при ошибке сети оставался текст `"Загрузка журнала доставок…"` — заменено на карточку ошибки с кнопкой `"Повторить"`.
+   - Фильтры доставок получили `role="group"`, `aria-label="Фильтр доставок"` и `aria-pressed`.
+   - В модалке одноразового токена бота добавлена кнопка `"Копировать токен"` с fallback через `tokInput.select()`.
+4. **P1 — PWA Service Worker: усиление `notificationclick` и обновление кэша (`frontend/sw.js`)**
+   - `CACHE_NAME` поднят с `krug-shell-v40` до `krug-shell-v41`.
+   - Добавлена функция `sanitizeNotificationUrl(rawUrl)`: блокирует внешние origin, `//` и `\\`, пропускает только относительные/same-origin пути.
+   - При клике по уведомлению существующее окно теперь переходит на `targetUrl` (если `targetUrl !== '/'`) через `client.navigate(targetUrl)` с fallback на `client.focus()`.
+5. **P2 — Разрыв URL посередине слова (`frontend/styles.css`)**
+   - `.md-link`: заменено `word-break: break-all` на `overflow-wrap: anywhere; word-break: normal;`.
+6. **P2 — Доступность, фокус и обратная связь в модалках**
+   - `frontend/modals/task-modals.js`: `role="group"`, `aria-label="Фильтр задач"`, `aria-pressed` на фильтрах; при добавлении новой задачи из фильтра `"Готово"` фильтр автоматически переключается на `"Все"`, чтобы новая открытая задача сразу была видна.
+   - `frontend/modals/e2ee-modals.js`: выделение фразы по `focus` и кнопка `"Копировать фразу"` с fallback через `phraseInp.select()`.
+   - `frontend/modals/scheduled-modals.js`: фокус на пустое/прошлое поле при невалидной отправке и защита `if (stack.isConnected)` перед переоткрытием после `POST`.
+   - `frontend/modals/admin-modals.js`: подтверждающие `showToast(...)` при блокировке/разблокировке пользователя и создании вебхука, `del.title = 'Удалить вебхук'`.
+   - `frontend/modals/chat-actions.js`: `role="alert"` для блока ошибок опроса, фокус на первый пустой вариант ответа, скрытие битого `<img>` в `openAttachmentCaptionModal`.
+   - `frontend/modals/media-modals.js`: `showTileFallback` (`"Нет фото"`) в `openWorkspaceMediaModal` при ошибке загрузки миниатюры.
+
+### Результаты проверки этапа 2
+
+- **Регрессионные тесты (`tests/ux_ui_audit_fixes.test.ts`)**: расширено с 8 до **15** проверок (реальное исполнение `sw.js` в `vm`, DOM-проверки `task-modals`, `bot-modals`, `scheduled-modals`, `chat-actions`, `media-modals`, CSS-правил и E2EE-модалки) — **15/15 pass**.
+- **Полный набор тестов (`npm test`)**: **212/212 pass** (62 suites, 0 fail).
+- **Живой браузер (`playwright-cli`, `http://localhost:3000/ui`, 0 console/page errors)**:
+  - `768×1024` (светлая тема): `docOverflow = 0`, `headerWrap = "wrap"`, `metaText = "Группа · участников: 64 · онлайн: 1"`, `metaClipped = false`, `actionsOverflow = 0`, `.md-link` (`overflowWrap: "anywhere"`, `wordBreak: "normal"`).
+  - `360×740`: `docOverflow = 0`, `fmtScroll = 0`, `fmtWrap = "wrap"`, `#scheduleBtn` полностью виден (`left: 309`, `right: 353`), `headerActionsOverflow = 0`.
+  - Временная папка `.playwright-cli/` удалена после проверки; скриншоты в репозиторий не коммитятся.
+- **Примечание**: `.msg-actions` на мобильных намеренно сохраняет `flex-wrap: nowrap; overflow-x: auto;` для компактной высоты пузырей сообщений при прокрутке пальцем.
+
+---
+
+## 6. Этап 3 — завершающий проход по оставшимся модалкам, списку чатов, голосу и поиску (`2026-12-25 UTC`)
+
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `62a84655c751bcde857d35a31572972744a27538`
+- **Сверка с `ilyatestov/krug` (`main`)**: `c7bdf6fcabbced0102c35d0f5642ded204b12273` (`GPT_HANDOFF.md`, новых коммитов от GPT на момент запуска не было)
+- **Область**: только клиент (`frontend/**`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`). Backend (`src/**`), PostgreSQL и API-контракты не изменялись.
+
+### Исправленные дефекты этапа 3
+
+1. **P1 — `frontend/modals/ai-modals.js`: невалидный `POST` для «Сводка треда» и live-регионы**
+   - Нажатие «Сводка треда» с пустым `parentInp` отправляло `{ mode: 'thread', parent_id: 0 }` вместо валидации. Добавлены проверка целого `parentId > 0`, toast и фокус на `parentInp` (единообразно с расшифровкой и переводом).
+   - Для `sumOut`, `searchOut` и `msgOut` добавлены `role="status"` и `aria-live="polite"`.
+2. **P1 — `frontend/modals/wiki-modals.js`: пустой экран при ошибке истории и необработанная ошибка возврата**
+   - В `renderHistory()` при ошибке сети показывался пустой контейнер (только toast) — заменено на карточку ошибки с кнопкой «Повторить».
+   - В `backBtn` (`renderView`) добавлены защита `disabled` и `try/catch` с уведомлением `showToast`.
+3. **P1 — `frontend/modals/org-modals.js`: необработанная ошибка возврата к списку организаций**
+   - В `backBtn` (`renderDetail`) добавлены защита `disabled` и `try/catch` с уведомлением `showToast`.
+4. **P2 — `frontend/modals/search-help.js`: тихое скрытие ошибки серверного поиска**
+   - В быстром переходе (`Ctrl+K`) при сбое `/search` строка статуса молча скрывалась; теперь она сохраняет текст `"Не удалось выполнить поиск на сервере — показаны локальные чаты"` и размечена `role="status" aria-live="polite"`.
+5. **P2 — Доступность списка чатов, плеера голосовых и палитры пространств**
+   - `frontend/chat-list.js`: активный чат помечается `aria-current="true"`, бейдж непрочитанных получает `aria-label="Непрочитанных сообщений: N"`.
+   - `frontend/voice.js`: ползунок перемотки `seekInput` обновляет `aria-valuetext` (`"0:13 / 1:05"`).
+   - `frontend/modals/workspace-modals.js`: кнопки выбора цвета `.ws-color-pick` выставляют и синхронизируют `aria-pressed`.
+6. **PWA cache bump (`frontend/sw.js`)**
+   - `CACHE_NAME` поднят с `krug-shell-v41` до `krug-shell-v42`.
+
+### Проверено без необходимости правок
+
+- `frontend/index.html`: `#offlineBanner`, `#incomingCallBanner` (`role="alertdialog" aria-live="assertive"`), `#callOverlay` (`role="dialog"`) уже имеют корректные ARIA-роли.
+- `frontend/calls-ui.js`: кнопки микрофона/камеры/экрана уже синхронизируют `aria-pressed`.
+- `frontend/modals/user-modals.js`: вызов `enableWebPush()` уже обёрнут в `.catch(...)` и `.finally(...)`.
+
+### Результаты проверки этапа 3
+
+- **Регрессионные тесты (`tests/ux_ui_audit_fixes.test.ts`)**: расширено с 15 до **21** проверки — **21/21 pass**.
+- **Полный набор тестов (`npm test`)**: **218/218 pass** (62 suites, 0 fail).
+- **Живой браузер (`playwright-cli`, `http://localhost:3000/ui`, `1280×800`, 0 console/page errors)**:
+  - `activeAriaCurrent: 1` (`.chat-item-main[aria-current="true"]`).
+  - Быстрый переход (`#quickSwitchBtn`): `input[aria-label="Глобальный поиск"]` рядом с `role="status" aria-live="polite"`.
+  - Модалка рабочих пространств (`#workspaceManageBtn`): `.ws-color-pick` отдают `["true", "false", "false", "false", "false", "false"]`.
+  - `.playwright-cli/` удалена после проверки.
+
+

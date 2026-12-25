@@ -189,8 +189,15 @@ export async function openWorkspaceWikiModal({
       backBtn.className = 'secondary sm';
       backBtn.textContent = '← Список';
       backBtn.addEventListener('click', async () => {
-        await loadPages();
-        renderList();
+        if (backBtn.disabled) return;
+        backBtn.disabled = true;
+        try {
+          await loadPages();
+          renderList();
+        } catch (err) {
+          showToast(err?.message || 'Не удалось загрузить список страниц');
+          backBtn.disabled = false;
+        }
       });
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
@@ -331,6 +338,18 @@ export async function openWorkspaceWikiModal({
           root.appendChild(row);
         }
       } catch (err) {
+        const errCard = document.createElement('div');
+        errCard.className = 'card-item stack';
+        const errText = document.createElement('div');
+        errText.className = 'muted-text';
+        errText.textContent = err?.message || 'Не удалось загрузить историю';
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'secondary sm';
+        retryBtn.textContent = 'Повторить';
+        retryBtn.addEventListener('click', () => void renderHistory(page));
+        errCard.append(errText, retryBtn);
+        root.appendChild(errCard);
         showToast(err?.message || 'Не удалось загрузить историю');
       }
     };

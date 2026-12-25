@@ -281,6 +281,7 @@ export function openCreatePollModal({
     multiLbl.append(multiChk, document.createTextNode('Разрешить выбор нескольких вариантов'));
 
     const errBox = document.createElement('div');
+    errBox.setAttribute('role', 'alert');
     errBox.style.color = 'var(--danger)';
     errBox.style.fontSize = '0.84rem';
 
@@ -297,6 +298,8 @@ export function openCreatePollModal({
       }
       if (options.length < 2) {
         errBox.textContent = 'Укажите минимум 2 варианта ответа';
+        const firstEmpty = optionInputs.find((i) => !i.value.trim());
+        firstEmpty?.focus();
         return;
       }
       createBtn.disabled = true;
@@ -363,6 +366,9 @@ export function openAttachmentCaptionModal({
       img.className = 'caption-preview-img';
       img.src = previewUrl;
       img.alt = file.name || 'Предпросмотр';
+      img.addEventListener('error', () => {
+        img.style.display = 'none';
+      });
       stack.appendChild(img);
     }
 

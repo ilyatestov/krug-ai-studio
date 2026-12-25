@@ -23,6 +23,8 @@ export function openQuickSwitcherModal({
 
     const statusLine = document.createElement('div');
     statusLine.className = 'muted-text hidden';
+    statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite');
 
     const listEl = document.createElement('div');
     listEl.className = 'stack';
@@ -245,7 +247,8 @@ export function openQuickSwitcherModal({
           renderGlobalResults(data, query);
         } catch {
           if (closed || seq !== searchSeq) return;
-          statusLine.classList.add('hidden');
+          statusLine.textContent = 'Не удалось выполнить поиск на сервере — показаны локальные чаты';
+          statusLine.classList.remove('hidden');
         }
       }, 180);
     };

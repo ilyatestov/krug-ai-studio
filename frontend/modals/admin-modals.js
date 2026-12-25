@@ -203,7 +203,9 @@ export async function openAdminModal({
           const blkConfirm = u.is_active ? 'Точно блок?' : 'Точно разблок?';
           wireInlineConfirm(blk, blkIdle, blkConfirm, async () => {
             try {
-              await api(`/admin/users/${u.id}/block?block=${u.is_active ? 1 : 0}`, { method: 'POST' });
+              const wasActive = u.is_active;
+              await api(`/admin/users/${u.id}/block?block=${wasActive ? 1 : 0}`, { method: 'POST' });
+              showToast(wasActive ? `Пользователь ${u.username} заблокирован` : `Пользователь ${u.username} разблокирован`);
               closeModal();
               reopenAdmin();
               return true;
@@ -298,6 +300,7 @@ export async function openAdminModal({
         del.type = 'button';
         del.className = 'danger sm';
         del.setAttribute('aria-label', `Удалить вебхук ${h.event}`);
+        del.title = 'Удалить вебхук';
         wireInlineConfirm(del, '✕', 'Точно удалить?', async () => {
           try {
             await api(`/webhooks/${h.id}`, { method: 'DELETE' });
@@ -359,6 +362,7 @@ export async function openAdminModal({
             method: 'POST',
             body: JSON.stringify({ url, event: hookEv.value, channel: hookCh.value }),
           });
+          showToast('Вебхук добавлен');
           closeModal();
           reopenAdmin();
         } catch (err) {

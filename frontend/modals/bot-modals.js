@@ -67,19 +67,36 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
           listWrap.appendChild(row);
         }
       } catch (err) {
+        listWrap.innerHTML = '';
+        const errCard = document.createElement('div');
+        errCard.className = 'card-item stack';
+        const errText = document.createElement('div');
+        errText.className = 'muted-text';
+        errText.textContent = err?.message || 'Не удалось загрузить журнал доставок';
+        const retryLoadBtn = document.createElement('button');
+        retryLoadBtn.type = 'button';
+        retryLoadBtn.className = 'secondary sm';
+        retryLoadBtn.textContent = 'Повторить';
+        retryLoadBtn.addEventListener('click', () => void renderList());
+        errCard.append(errText, retryLoadBtn);
+        listWrap.appendChild(errCard);
         showToast(err?.message || 'Не удалось загрузить журнал доставок');
       }
     };
 
+    filterRow.setAttribute('role', 'group');
+    filterRow.setAttribute('aria-label', 'Фильтр доставок');
     for (const [val, label] of [['all', 'Все'], ['failed', 'Ошибки'], ['ok', 'Успешные']]) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = val === statusFilter ? 'sm' : 'secondary sm';
+      btn.setAttribute('aria-pressed', val === statusFilter ? 'true' : 'false');
       btn.textContent = label;
       btn.addEventListener('click', () => {
         statusFilter = val;
         for (const el of filterRow.querySelectorAll('button')) {
           el.className = el === btn ? 'sm' : 'secondary sm';
+          el.setAttribute('aria-pressed', el === btn ? 'true' : 'false');
         }
         renderList();
       });
@@ -259,6 +276,19 @@ export async function openBotsCatalogModal({
               tokInput.readOnly = true;
               tokInput.value = res.api_token;
               tokInput.setAttribute('aria-label', 'API-токен бота');
+              const copyBtn = document.createElement('button');
+              copyBtn.type = 'button';
+              copyBtn.className = 'secondary sm';
+              copyBtn.textContent = 'Копировать токен';
+              copyBtn.addEventListener('click', async () => {
+                try {
+                  await navigator.clipboard.writeText(res.api_token);
+                  showToast('Токен скопирован');
+                } catch {
+                  tokInput.select();
+                  showToast('Выделите и скопируйте токен вручную');
+                }
+              });
               const doneBtn = document.createElement('button');
               doneBtn.type = 'button';
               doneBtn.className = 'sm';
@@ -267,7 +297,7 @@ export async function openBotsCatalogModal({
                 closeModal();
                 if (onReopen) onReopen();
               });
-              tokStack.append(warn, tokInput, doneBtn);
+              tokStack.append(warn, tokInput, copyBtn, doneBtn);
               tokBody.appendChild(tokStack);
             });
           } catch (err) {

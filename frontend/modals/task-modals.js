@@ -89,6 +89,8 @@ export async function openChatTasksModal({
 
     const filtersRow = document.createElement('div');
     filtersRow.className = 'tasks-filters';
+    filtersRow.setAttribute('role', 'group');
+    filtersRow.setAttribute('aria-label', 'Фильтр задач');
     const filterButtons = [
       { key: 'all', label: 'Все' },
       { key: 'open', label: 'Открытые' },
@@ -98,10 +100,15 @@ export async function openChatTasksModal({
       btn.type = 'button';
       btn.className = `secondary sm tasks-filter-btn${f.key === activeFilter ? ' active' : ''}`;
       btn.dataset.filter = f.key;
+      btn.setAttribute('aria-pressed', f.key === activeFilter ? 'true' : 'false');
       btn.textContent = f.label;
       btn.addEventListener('click', () => {
         activeFilter = f.key;
-        filterButtons.forEach((b) => b.classList.toggle('active', b.dataset.filter === activeFilter));
+        filterButtons.forEach((b) => {
+          const isActive = b.dataset.filter === activeFilter;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
         renderList();
       });
       filtersRow.appendChild(btn);
@@ -242,6 +249,14 @@ export async function openChatTasksModal({
           }),
         });
         if (res?.task) tasks.unshift(res.task);
+        if (activeFilter === 'done') {
+          activeFilter = 'all';
+          filterButtons.forEach((b) => {
+            const isActive = b.dataset.filter === activeFilter;
+            b.classList.toggle('active', isActive);
+            b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+          });
+        }
         titleInput.value = '';
         dueInput.value = '';
         assigneeSelect.value = '';

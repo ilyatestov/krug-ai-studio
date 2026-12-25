@@ -186,8 +186,15 @@ export async function openOrganizationsModal({
       backBtn.className = 'secondary sm';
       backBtn.textContent = '← Список';
       backBtn.addEventListener('click', async () => {
-        await loadOrgs();
-        renderList();
+        if (backBtn.disabled) return;
+        backBtn.disabled = true;
+        try {
+          await loadOrgs();
+          renderList();
+        } catch (err) {
+          showToast(err?.message || 'Не удалось загрузить организации');
+          backBtn.disabled = false;
+        }
       });
       topRow.appendChild(backBtn);
       root.appendChild(topRow);

@@ -155,12 +155,26 @@ export async function openE2eeModal({
           phraseInp.readOnly = true;
           phraseInp.value = phrase;
           phraseInp.setAttribute('aria-label', 'Резервная фраза восстановления');
+          phraseInp.addEventListener('focus', () => phraseInp.select());
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'secondary sm';
+          copyBtn.textContent = 'Копировать фразу';
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(phrase);
+              showToast('Резервная фраза скопирована');
+            } catch {
+              phraseInp.select();
+              showToast('Выделите и скопируйте фразу вручную');
+            }
+          });
           const okBtn = document.createElement('button');
           okBtn.type = 'button';
           okBtn.className = 'sm';
           okBtn.textContent = 'Я сохранил(а) фразу';
           okBtn.addEventListener('click', closeModal);
-          pStack.append(warn, phraseInp, okBtn);
+          pStack.append(warn, phraseInp, copyBtn, okBtn);
           pBody.appendChild(pStack);
         });
       } catch (err) {

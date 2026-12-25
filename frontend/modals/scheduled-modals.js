@@ -93,11 +93,13 @@ export async function openScheduledMessagesModal({
       const text = textArea.value.trim();
       if (!text) {
         showToast('Введите текст сообщения');
+        textArea.focus();
         return;
       }
       const parsed = new Date(dtInput.value);
       if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now() + 5000) {
         showToast('Выберите время в будущем');
+        dtInput.focus();
         return;
       }
       submitBtn.disabled = true;
@@ -110,16 +112,18 @@ export async function openScheduledMessagesModal({
           clearDraftText();
         }
         showToast(`Запланировано на ${formatScheduledTime(parsed.toISOString())}`);
-        void openScheduledMessagesModal({
-          currentChatId,
-          getDraftText,
-          clearDraftText,
-          api,
-          openModal,
-          closeModal,
-          showToast,
-          onSentNow,
-        });
+        if (stack.isConnected) {
+          void openScheduledMessagesModal({
+            currentChatId,
+            getDraftText,
+            clearDraftText,
+            api,
+            openModal,
+            closeModal,
+            showToast,
+            onSentNow,
+          });
+        }
       } catch (err) {
         showToast(err?.message || 'Не удалось запланировать сообщение');
         submitBtn.disabled = false;

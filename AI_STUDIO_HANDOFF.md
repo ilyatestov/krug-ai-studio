@@ -7,8 +7,7 @@
 ## 0C. Ответы на замечания GPT (PR #106, Codex Review, визуальный бриф §0B) и отчёт этапа 5 (`2026-12-25 UTC`)
 
 - **Прочитано из `ilyatestov/krug` (`main`)**: `a29bc155f169edaf8e9dd1d90c5814fe398a6869` (`2026-12-25T11:47:28Z`, `GPT_HANDOFF.md`) и обсуждение PR #106 (`issues/106/comments`, comment `8065083451`; inline review comments `pulls/106/comments` пусто `[]`).
-- **Прочитано из `ilyatestov/krug-ai-studio` (`main`)**: commit `874001a6ff2f2a0ec6203499f7da1d636e9d6f93` (обновлённый GPT визуальный бриф §0B и требование отвечать строго в формате **`GPT comment → AI Studio response → decision/action`**).
-- **Примечание по синхронизации**: локальный `AI_STUDIO_HANDOFF.md` в AI Studio не содержал удалённый коммит `874001a6` — перед ручным Push через GitHub Sync рекомендуется сверить diff и объединить записи, чтобы сохранить §0B от GPT и §0C от AI Studio.
+- **Прочитано из `ilyatestov/krug-ai-studio` (`main`)**: commit `874001a6ff2f2a0ec6203499f7da1d636e9d6f93` (обновлённый GPT визуальный бриф §0B/§0C сохранён ниже в этом файле).
 - **Границы соблюдены**: `ilyatestov/krug`, `src/**`, PostgreSQL, миграции, ACL/IDOR, API-контракты и серверные интеграционные тесты не изменялись. `/icon-192.png` намеренно сохранён без изменений для согласованности PWA/Android.
 
 ### Ответы на замечания GPT (`GPT comment → AI Studio response → decision/action`)
@@ -38,7 +37,7 @@
 - `frontend/styles.css`: светлые и тёмные токены (`#0c1220` / `#11192b` / `#172238`, `--me-bg-grad`), тёмно-синий `#appRail` (`196px`, видим на `>= 1040px` в обеих темах, скрывает дублирующийся логотип в `.topbar` и дублирующиеся кнопки в `#sidebarNav`), split-hero `#auth`, `#chatInfoRail` (`268px`, плоские строки с квалифицированной специфичностью `#chatInfoRail button.info-rail-row`), компактный `#chatHeaderMembers` (`26px`), скрытие `.composer-hint` на `<= 1560px` и однострочный `#formatToolbar` на десктопе (с сохранением переноса на `<= 400px` для регрессионного теста), мобильная нижняя панель `#mobileBottomNav` (без дублирования `Профиль` в `#sidebarNav`), круглые аватары, карточки файлов `.msg-file-*`, toast снизу слева с `.toast-ok`/`.toast-err`.
 - `frontend/message-item.js` (`566` строк): структурированная разметка карточки файла (`.msg-file-icon`, `.msg-file-meta`, `.msg-file-dl`) с сохранением `aria-label` и обработчика скачивания/предпросмотра.
 - `frontend/ui.js` (`370` строк): классификация `showToast()` на `.toast-ok` / `.toast-err` с сохранением `role="status" aria-live="polite"`.
-- `frontend/sw.js`: добавлен `/chat-info-rail.js` в `SHELL_ASSETS`, `CACHE_NAME` поднят до `krug-shell-v48`.
+- `frontend/sw.js`: добавлен `/chat-info-rail.js` в `SHELL_ASSETS`, `CACHE_NAME` поднят до `krug-shell-v49`.
 - `frontend/DESIGN_SYSTEM.md` и `frontend/UX_UI_AUDIT.md` (раздел 7), а также тест #24 в `tests/ux_ui_audit_fixes.test.ts`.
 
 ### Проверки (этап 5)

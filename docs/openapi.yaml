@@ -1,0 +1,1943 @@
+openapi: 3.1.0
+info:
+  title: Круг — Chat Server API
+  version: 1.0.0
+  description: >
+    Командный и корпоративный чат реального времени «Круг» (Node.js / Express 5 / WebSocket / SSE / GraphQL / PWA / Android).
+    Поддерживает как автономный локальный режим ($0 SQLite + шифруемые снимки), так и PostgreSQL (22 таблицы, транзакционное
+    восстановление, FOR UPDATE SKIP LOCKED) с опциональным Redis, RFC 6238 TOTP 2FA, гранулярный RBAC и консоль сессий,
+    AES-256-GCM шифрование вложений, треды, задачи, рабочие пространства, отложенные сообщения, WebRTC-звонки,
+    RFC 8291 Web Push, вебхуки с ретраями и Prometheus-метрики.
+servers:
+  - url: /
+    description: Текущий инстанс сервера Круг
+tags:
+  - name: System
+    description: Проверка состояния, документация и метрики
+  - name: Auth
+    description: Регистрация, вход, сессии, TOTP 2FA и OAuth
+  - name: Chats
+    description: Чаты, сообщения, cursor-пагинация, реакции, закрепление, пересылка
+  - name: Files
+    description: Загрузка, шифрование, квоты, предпросмотр и retention вложений
+  - name: Users
+    description: Профиль, приватность, присутствие, уведомления, Web Push и группы
+  - name: Webhooks
+    description: Вебхуки (Generic, Slack, Telegram) и история доставки
+  - name: Admin
+    description: Администрирование, RBAC, сессии, аудит, кэш, резервные копии и очередь SMTP
+  - name: Workspaces
+    description: Рабочие пространства команд, приглашения, участники и привязка чатов
+  - name: Calls
+    description: Конфигурация ICE/TURN и состояние активных WebRTC-звонков
+  - name: GraphQL
+    description: GraphQL API для запросов и мутаций
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-or-firebase-jwt
+    cookieSession:
+      type: apiKey
+      in: cookie
+      name: krug_session
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+        two_factor_required:
+          type: boolean
+    UserSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        role:
+          type: string
+          enum: [member, moderator, admin]
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        display_name:
+          type: [string, "null"]
+        bio:
+          type: [string, "null"]
+        avatar_path:
+          type: [string, "null"]
+        email:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+        role:
+          type: string
+          enum: [member, moderator, admin]
+        is_online:
+          type: [boolean, "null"]
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+        presence_hidden:
+          type: boolean
+    LinkPreview:
+      type: object
+      properties:
+        url:
+          type: string
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        image:
+          type: [string, "null"]
+        site_name:
+          type: [string, "null"]
+        fetched_at:
+          type: string
+          format: date-time
+    Message:
+      type: object
+      properties:
+        id:
+          type: integer
+        chat_id:
+          type: integer
+        sender_id:
+          type: integer
+        sender_username:
+          type: string
+        body:
+          type: string
+        msg_type:
+          type: string
+          enum: [text, file, media, system, poll, voice]
+        file_id:
+          type: [integer, "null"]
+        voice_duration_sec:
+          type: [integer, "null"]
+        link_preview:
+          oneOf:
+            - $ref: "#/components/schemas/LinkPreview"
+            - type: "null"
+        reply_to:
+          type: [integer, "null"]
+        forwarded_from:
+          type: [integer, "null"]
+        created_at:
+          type: string
+          format: date-time
+        edited_at:
+          type: [string, "null"]
+          format: date-time
+        read_at:
+          type: [string, "null"]
+          format: date-time
+        poll:
+          $ref: "#/components/schemas/PollView"
+    PollView:
+      type: object
+      properties:
+        id:
+          type: integer
+        chat_id:
+          type: integer
+        message_id:
+          type: integer
+        creator_id:
+          type: integer
+        question:
+          type: string
+        allows_multiple:
+          type: boolean
+        is_closed:
+          type: boolean
+        total_votes:
+          type: integer
+        total_voters:
+          type: integer
+        my_option_ids:
+          type: array
+          items:
+            type: integer
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              text:
+                type: string
+              votes:
+                type: integer
+    FileInfo:
+      type: object
+      properties:
+        id:
+          type: integer
+        filename:
+          type: string
+        mime_type:
+          type: string
+        size:
+          type: integer
+        stored_size:
+          type: integer
+        compressed:
+          type: boolean
+        encrypted:
+          type: boolean
+        key_id:
+          type: string
+        checksum:
+          type: string
+        chat_id:
+          type: [integer, "null"]
+        storage_driver:
+          type: string
+    ChatTask:
+      type: object
+      properties:
+        id:
+          type: integer
+        chat_id:
+          type: integer
+        title:
+          type: string
+        is_done:
+          type: integer
+          enum: [0, 1]
+        created_by:
+          type: integer
+        created_by_name:
+          type: [string, "null"]
+        assignee_id:
+          type: [integer, "null"]
+        assignee_name:
+          type: [string, "null"]
+        due_date:
+          type: [string, "null"]
+          format: date
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_by:
+          type: [integer, "null"]
+        completed_by_name:
+          type: [string, "null"]
+        completed_at:
+          type: [string, "null"]
+          format: date-time
+    WorkspaceSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: [string, "null"]
+        color:
+          type: string
+        owner_id:
+          type: integer
+        my_role:
+          type: [string, "null"]
+          enum: [owner, admin, member, null]
+        member_count:
+          type: integer
+        chat_count:
+          type: integer
+        chat_ids:
+          type: array
+          items:
+            type: integer
+        invite_code:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CallParticipant:
+      type: object
+      properties:
+        user_id:
+          type: integer
+        username:
+          type: string
+        display_name:
+          type: [string, "null"]
+        avatar_path:
+          type: [string, "null"]
+        audio:
+          type: boolean
+        video:
+          type: boolean
+        screen:
+          type: boolean
+        joined_at:
+          type: string
+          format: date-time
+    CallState:
+      type: object
+      properties:
+        active:
+          type: boolean
+        chat_id:
+          type: integer
+        call_id:
+          type: [string, "null"]
+        mode:
+          type: [string, "null"]
+          enum: [audio, video, null]
+        created_by:
+          type: [integer, "null"]
+        started_at:
+          type: [string, "null"]
+          format: date-time
+        participants:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallParticipant"
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Проверка работоспособности сервера
+      responses:
+        "200":
+          description: Сервер работает
+  /api:
+    get:
+      tags: [System]
+      summary: Приветствие и статус API
+      responses:
+        "200":
+          description: Информационное сообщение API
+  /openapi.yaml:
+    get:
+      tags: [System]
+      summary: Получить спецификацию OpenAPI 3.1 в формате YAML
+      responses:
+        "200":
+          description: OpenAPI YAML документ
+  /api/docs:
+    get:
+      tags: [System]
+      summary: Веб-интерфейс документации API
+      responses:
+        "200":
+          description: HTML-страница просмотра OpenAPI-контрактов
+  /metrics:
+    get:
+      tags: [System]
+      summary: JSON-метрики производительности и кэша
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Снимок метрик и кэша
+        "403":
+          description: Требуются права администратора
+  /metrics/prometheus:
+    get:
+      tags: [System]
+      summary: Метрики в формате Prometheus text/plain
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Метрики Prometheus (version=0.0.4)
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация нового пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                email:
+                  type: string
+                  format: email
+      responses:
+        "200":
+          description: Пользователь создан
+        "400":
+          description: Ошибка валидации или дубликат имени
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход по логину и паролю (с поддержкой TOTP 2FA)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                totp_code:
+                  type: string
+      responses:
+        "200":
+          description: Токен сессии и HttpOnly cookie krug_session
+        "401":
+          description: Неверные учетные данные или требуется 2FA
+        "429":
+          description: Превышен лимит попыток входа
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Завершение текущей сессии
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Выход выполнен
+  /auth/session:
+    get:
+      tags: [Auth]
+      summary: Безопасная проверка текущей сессии без ошибки 401
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Статус авторизации ({ authenticated, user })
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Профиль текущего пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Данные текущего пользователя
+  /auth/claim-admin:
+    post:
+      tags: [Auth]
+      summary: Назначение прав администратора
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Роль admin назначена
+        "403":
+          description: Неверный пароль или запрещено при наличии пользователей
+  /auth/sessions:
+    get:
+      tags: [Auth]
+      summary: Список активных сессий пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Активные сессии
+  /auth/sessions/{session_id}:
+    delete:
+      tags: [Auth]
+      summary: Отзыв конкретной сессии
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Сессия завершена
+  /auth/2fa/setup:
+    post:
+      tags: [Auth]
+      summary: Генерация TOTP-секрета и otpauth URI
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Секрет и URI для authenticator-приложений
+  /auth/2fa/enable:
+    post:
+      tags: [Auth]
+      summary: Активация TOTP 2FA по 6-значному коду
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: 2FA включена
+  /auth/2fa/disable:
+    post:
+      tags: [Auth]
+      summary: Отключение TOTP 2FA (подтверждение паролем или кодом)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: 2FA отключена
+  /auth/oauth/providers:
+    get:
+      tags: [Auth]
+      summary: Доступные OAuth/OIDC провайдеры
+      responses:
+        "200":
+          description: Список провайдеров
+  /auth/oauth/{provider}/callback:
+    get:
+      tags: [Auth]
+      summary: Обработка OAuth callback (302 / для браузера или JSON для API)
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Редирект в веб-приложение с HttpOnly cookie
+        "200":
+          description: JSON с токеном сессии
+
+  /chats/:
+    get:
+      tags: [Chats]
+      summary: Список чатов текущего пользователя (с учетом закреплений, непрочитанных и архива)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Массив чатов с последними сообщениями, is_pinned, pinned_at, direct_peer и непрочитанными
+    post:
+      tags: [Chats]
+      summary: Создание личного, группового чата или канала
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Чат создан
+  /chats/saved:
+    post:
+      tags: [Chats]
+      summary: Открытие или создание личного чата «Избранное» (Saved Messages)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Карточка чата «Избранное» с флагом is_saved=true
+  /chats/direct:
+    post:
+      tags: [Chats]
+      summary: Открытие существующего или создание нового личного чата 1-на-1 с пользователем
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: integer
+      responses:
+        "200":
+          description: Карточка личного чата (существующего или вновь созданного)
+  /chats/{chat_id}:
+    get:
+      tags: [Chats]
+      summary: Детальная информация о чате, участниках (с онлайн-статусом) и закрепленном сообщении
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Карточка чата
+  /chats/{chat_id}/members:
+    get:
+      tags: [Chats]
+      summary: Список участников чата с учётом приватности онлайн-статуса и last_seen_at
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Массив участников чата
+  /chats/{chat_id}/messages:
+    get:
+      tags: [Chats]
+      summary: История сообщений с cursor (before_id/after_id) и page-пагинацией
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: before_id
+          in: query
+          schema:
+            type: integer
+        - name: after_id
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Список сообщений и метаданные has_more
+    post:
+      tags: [Chats]
+      summary: Отправка сообщения в чат
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Отправленное сообщение
+  /chats/{chat_id}/pin:
+    post:
+      tags: [Chats]
+      summary: Мультизакрепление, переключение или открепление сообщений в чате (action=pin|unpin|replace)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message_id:
+                  type: [integer, "null"]
+                action:
+                  type: string
+                  enum: [pin, unpin, replace]
+      responses:
+        "200":
+          description: Актуальные pinned_message_id, pinned_message_ids и pinned_messages
+  /chats/{chat_id}/media:
+    get:
+      tags: [Chats]
+      summary: Раздел общих медиа, файлов, голосовых сообщений и ссылок чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: tab
+          in: query
+          schema:
+            type: string
+            enum: [all, media, files, voice, links]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: before_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Список элементов вкладки и счётчики (media, files, voice, links)
+  /chats/{chat_id}/avatar:
+    post:
+      tags: [Chats]
+      summary: Загрузка или обновление аватарки группового чата или канала (админ, до 5 МБ)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Ссылка avatar_path вида /files/{id}?preview=1
+        "403":
+          description: Требуются права администратора чата
+    delete:
+      tags: [Chats]
+      summary: Удаление аватарки группового чата или канала
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Аватар чата удален
+  /chats/{chat_id}/pin-chat:
+    post:
+      tags: [Chats]
+      summary: Персональное закрепление или открепление чата вверху списка
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pinned:
+                  type: boolean
+      responses:
+        "200":
+          description: Статус закрепления ({ chat_id, is_pinned, pinned_at })
+  /chats/{chat_id}/mute:
+    post:
+      tags: [Chats]
+      summary: Включение или отключение уведомлений для чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Статус mute
+  /chats/{chat_id}/invite:
+    post:
+      tags: [Chats]
+      summary: Создание или перевыпуск (rotate=true) пригласительной ссылки для группового чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rotate:
+                  type: boolean
+      responses:
+        "200":
+          description: Пригласительный токен и путь /?invite=...
+    delete:
+      tags: [Chats]
+      summary: Отзыв активной пригласительной ссылки чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Ссылка отозвана
+  /invites/{token}:
+    get:
+      tags: [Chats]
+      summary: Предпросмотр группового чата по токену приглашения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Сведения о чате (title, kind, member_count, already_member)
+        "404":
+          description: Ссылка недействительна или устарела
+  /invites/{token}/join:
+    post:
+      tags: [Chats]
+      summary: Вступление в групповой чат по пригласительной ссылке
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Участник добавлен или уже состоит в чате
+        "404":
+          description: Ссылка недействительна или устарела
+  /search:
+    get:
+      tags: [Chats]
+      summary: Глобальный поиск по доступным чатам, сообщениям и активным пользователям
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Найденные чаты, сообщения и пользователи
+  /chats/{chat_id}/messages/{message_id}/forward:
+    post:
+      tags: [Chats]
+      summary: Пересылка сообщения и вложений в другой чат
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Созданное пересланное сообщение
+  /chats/{chat_id}/messages/bulk-forward:
+    post:
+      tags: [Chats]
+      summary: Массовая пересылка выбранных сообщений в другой чат (в хронологическом порядке)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_chat_id, message_ids]
+              properties:
+                target_chat_id:
+                  type: integer
+                message_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Пересланные сообщения и счётчик count
+        "403":
+          description: Нет доступа или в целевом канале могут публиковать только администраторы
+  /chats/{chat_id}/messages/{message_id}/readers:
+    get:
+      tags: [Chats]
+      summary: Подробный список участников чата, прочитавших сообщение, с отметкой времени
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Массив readers с user_id, username, display_name, avatar_path, read_at и total_members
+  /events:
+    get:
+      tags: [System]
+      summary: Резервный поток событий реального времени (Server-Sent Events) для CDN/proxy
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Поток text/event-stream с событиями чата и сердцебиением
+  /chats/{chat_id}/typing:
+    post:
+      tags: [Chats]
+      summary: Отправка индикатора набора текста или записи голосового (activity=typing|recording_voice)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                activity:
+                  type: string
+                  enum: [typing, recording_voice]
+      responses:
+        "200":
+          description: Индикатор разослан участникам чата
+  /chats/{chat_id}/polls:
+    post:
+      tags: [Chats]
+      summary: Создание интерактивного опроса в чате (от 2 до 10 вариантов)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question, options]
+              properties:
+                question:
+                  type: string
+                options:
+                  type: array
+                  items:
+                    type: string
+                allows_multiple:
+                  type: boolean
+      responses:
+        "200":
+          description: Созданное сообщение с опросом
+  /chats/{chat_id}/polls/{poll_id}/vote:
+    post:
+      tags: [Chats]
+      summary: Голосование или изменение голоса в опросе
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: poll_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                option_id:
+                  type: integer
+                option_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Обновленное состояние опроса
+  /chats/{chat_id}/polls/{poll_id}/close:
+    post:
+      tags: [Chats]
+      summary: Досрочное завершение опроса автором или администратором чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: poll_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Закрытый опрос
+
+  /files/upload:
+    post:
+      tags: [Files]
+      summary: Загрузка, проверка magic bytes и шифрование файла (AES-256-GCM)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Метаданные загруженного файла
+        "413":
+          description: Превышен максимальный размер или квота хранилища
+  /files/quota:
+    get:
+      tags: [Files]
+      summary: Текущее использование и квоты хранилища пользователя и чата
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Использованные байты и лимиты квот
+  /files/cleanup:
+    post:
+      tags: [Files]
+      summary: Ручной запуск очистки истекших по TTL вложений
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Количество удаленных файлов
+  /files/rotate-keys:
+    post:
+      tags: [Files]
+      summary: Перешифровка вложений на активный ключ из кольца шифрования (админ)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_key_id:
+                  type: string
+      responses:
+        "200":
+          description: Количество перешифрованных и пропущенных файлов
+        "400":
+          description: Указанный ключ отсутствует в конфигурации
+  /files/{file_id}:
+    get:
+      tags: [Files]
+      summary: Скачивание или безопасный предпросмотр (?preview=1) с ETag/304
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: preview
+          in: query
+          schema:
+            type: integer
+            enum: [0, 1]
+      responses:
+        "200":
+          description: Расшифрованное содержимое файла
+        "304":
+          description: Не изменялось (совпал ETag)
+
+  /users:
+    get:
+      tags: [Users]
+      summary: Поиск и каталог активных пользователей
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Список пользователей
+  /users/me/profile:
+    put:
+      tags: [Users]
+      summary: Обновление имени, биографии и контактов текущего пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Обновлённый профиль
+  /users/me/avatar:
+    post:
+      tags: [Users]
+      summary: Загрузка или обновление личной аватарки (PNG/JPG/GIF/WebP, до 5 МБ)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Ссылка avatar_path вида /files/{id}?preview=1
+    delete:
+      tags: [Users]
+      summary: Удаление личной аватарки пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Аватар пользователя удален
+  /users/{user_id}:
+    get:
+      tags: [Users]
+      summary: Публичный профиль пользователя с учётом настроек приватности и времени последнего визита
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfile"
+  /users/{user_id}/presence:
+    get:
+      tags: [Users]
+      summary: Онлайн-статус и время последнего визита пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Статус присутствия ({ is_online, last_seen_at })
+  /users/me/push-subscribe:
+    post:
+      tags: [Users]
+      summary: Регистрация подписки Web Push (VAPID)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Подписка сохранена
+    delete:
+      tags: [Users]
+      summary: Удаление подписки Web Push
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Подписка удалена
+
+  /webhooks:
+    get:
+      tags: [Webhooks]
+      summary: Список зарегистрированных вебхуков (админ)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Список вебхуков
+    post:
+      tags: [Webhooks]
+      summary: Создание вебхука (generic, slack, telegram) с SSRF-защитой
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Вебхук создан
+
+  /graphql:
+    post:
+      tags: [GraphQL]
+      summary: Выполнение GraphQL-запросов и мутаций (me, chats, messages, sendMessage)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Ответ GraphQL
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      summary: Сводная статистика пользователей, чатов, сообщений и файлов
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Статистика системы
+  /admin/smtp-deliveries:
+    get:
+      tags: [Admin]
+      summary: История и статусы очереди доставки SMTP-писем
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Журнал доставок SMTP
+  /admin/backup:
+    get:
+      tags: [Admin]
+      summary: Скачать зашифрованную резервную копию (AES-256-GCM)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Зашифрованный контейнер резервной копии
+    post:
+      tags: [Admin]
+      summary: Создание снимка состояния на диск
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Информация о сохраненном снимке
+  /admin/backup/restore:
+    post:
+      tags: [Admin]
+      summary: Транзакционное восстановление состояния из зашифрованной или legacy резервной копии
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                snapshot:
+                  type: object
+                filename:
+                  type: string
+      responses:
+        "200":
+          description: Состояние восстановлено (restored_backend=postgres|memory)
+        "400":
+          description: Повреждённый снимок или неверный ключ шифрования
+        "503":
+          description: Сбой транзакции PostgreSQL (данные полностью откатились)
+  /admin/rbac:
+    get:
+      tags: [Admin]
+      summary: Матрица ролей и прав доступа RBAC
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Роли, права и текущая матрица разрешений
+  /admin/sessions:
+    get:
+      tags: [Admin]
+      summary: Список активных сессий всех пользователей (право sessions:read)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 200
+      responses:
+        "200":
+          description: Список активных сессий
+  /admin/sessions/{session_id}:
+    delete:
+      tags: [Admin]
+      summary: Принудительный отзыв сессии (право sessions:revoke)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Сессия завершена
+        "404":
+          description: Сессия не найдена
+
+  /chats/{chat_id}/scheduled:
+    get:
+      tags: [Chats]
+      summary: Список ожидающих отложенных сообщений пользователя в чате
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Массив отложенных сообщений
+    post:
+      tags: [Chats]
+      summary: Создание отложенного сообщения в чате
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body, send_at]
+              properties:
+                body:
+                  type: string
+                send_at:
+                  type: string
+                  format: date-time
+                reply_to:
+                  type: [integer, "null"]
+      responses:
+        "201":
+          description: Отложенное сообщение запланировано
+  /chats/{chat_id}/scheduled/{id}:
+    put:
+      tags: [Chats]
+      summary: Редактирование текста или времени отправки отложенного сообщения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+                send_at:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Обновлённое отложенное сообщение
+    delete:
+      tags: [Chats]
+      summary: Отмена и удаление отложенного сообщения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Отложенное сообщение удалено
+  /chats/{chat_id}/scheduled/{id}/send-now:
+    post:
+      tags: [Chats]
+      summary: Немедленная отправка отложенного сообщения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Сообщение отправлено в чат
+
+  /chats/{chat_id}/messages/{message_id}/thread:
+    get:
+      tags: [Chats]
+      summary: Получение корневого сообщения и всех ответов треда
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Корень треда, массив replies и счётчик reply_count
+    post:
+      tags: [Chats]
+      summary: Публикация ответа в тред сообщения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body:
+                  type: string
+                msg_type:
+                  type: string
+                file_id:
+                  type: [integer, "null"]
+                voice_duration_sec:
+                  type: [integer, "null"]
+      responses:
+        "200":
+          description: Добавленный ответ и актуальное число ответов
+
+  /chats/{chat_id}/tasks:
+    get:
+      tags: [Chats]
+      summary: Список задач чата и статистика (total, done, open)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Задачи чата и агрегированные счётчики
+    post:
+      tags: [Chats]
+      summary: Создание задачи в чате (PostgreSQL или fallback в память)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  maxLength: 240
+                assignee_id:
+                  type: [integer, "null"]
+                due_date:
+                  type: [string, "null"]
+                  format: date
+      responses:
+        "200":
+          description: Созданная задача и статистика
+  /chats/{chat_id}/tasks/{task_id}:
+    put:
+      tags: [Chats]
+      summary: Обновление названия, исполнителя, срока или статуса задачи
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                assignee_id:
+                  type: [integer, "null"]
+                due_date:
+                  type: [string, "null"]
+                  format: date
+                is_done:
+                  type: boolean
+      responses:
+        "200":
+          description: Обновлённая задача и статистика
+    delete:
+      tags: [Chats]
+      summary: Удаление задачи чата (автор, админ чата или модератор)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Задача удалена
+
+  /workspaces:
+    get:
+      tags: [Workspaces]
+      summary: Список рабочих пространств текущего пользователя
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Массив workspaces и палитра colors
+    post:
+      tags: [Workspaces]
+      summary: Создание рабочего пространства с владельцем и кодом приглашения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 80
+                description:
+                  type: [string, "null"]
+                  maxLength: 280
+                color:
+                  type: string
+      responses:
+        "200":
+          description: Созданное рабочее пространство с участниками и чатами
+  /workspaces/join:
+    post:
+      tags: [Workspaces]
+      summary: Вступление в рабочее пространство по коду приглашения
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invite_code]
+              properties:
+                invite_code:
+                  type: string
+      responses:
+        "200":
+          description: Карточка рабочего пространства
+        "404":
+          description: Рабочее пространство не найдено
+  /workspaces/{workspace_id}:
+    get:
+      tags: [Workspaces]
+      summary: Детальная информация о рабочем пространстве
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Карточка рабочего пространства (invite_code скрыт для обычных участников)
+    put:
+      tags: [Workspaces]
+      summary: Обновление названия, описания и цвета рабочего пространства
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: [string, "null"]
+                color:
+                  type: string
+      responses:
+        "200":
+          description: Обновлённое рабочее пространство
+    delete:
+      tags: [Workspaces]
+      summary: Удаление рабочего пространства (владелец или системный администратор)
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Рабочее пространство удалено (чаты сохраняются)
+  /workspaces/{workspace_id}/members:
+    post:
+      tags: [Workspaces]
+      summary: Добавление участника или изменение роли в рабочем пространстве
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id:
+                  type: integer
+                username:
+                  type: string
+                role:
+                  type: string
+                  enum: [admin, member]
+      responses:
+        "200":
+          description: Обновлённая карточка рабочего пространства
+  /workspaces/{workspace_id}/members/{user_id}:
+    delete:
+      tags: [Workspaces]
+      summary: Удаление участника или выход из рабочего пространства
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Участник удалён
+  /workspaces/{workspace_id}/chats:
+    post:
+      tags: [Workspaces]
+      summary: Привязка чата к рабочему пространству
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chat_id]
+              properties:
+                chat_id:
+                  type: integer
+      responses:
+        "200":
+          description: Чат привязан к пространству
+  /workspaces/{workspace_id}/chats/{chat_id}:
+    delete:
+      tags: [Workspaces]
+      summary: Отвязка чата от рабочего пространства
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: workspace_id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Чат отвязан от пространства
+
+  /calls/config:
+    get:
+      tags: [Calls]
+      summary: Получение конфигурации STUN/TURN серверов для WebRTC-звонков
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Список ice_servers
+  /calls/active:
+    get:
+      tags: [Calls]
+      summary: Список активных звонков в доступных пользователю чатах
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      responses:
+        "200":
+          description: Массив активных комнат звонков
+  /chats/{chat_id}/call:
+    get:
+      tags: [Calls]
+      summary: Текущее состояние WebRTC-звонка в чате
+      security:
+        - bearerAuth: []
+        - cookieSession: []
+      parameters:
+        - name: chat_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Состояние звонка
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallState"

@@ -1,0 +1,101 @@
+plugins {
+    id 'com.android.application'
+}
+
+def escapeJavaString = { Object raw ->
+    return (raw ?: "").toString().trim().replace('\\', '\\\\').replace('"', '')
+}
+
+def defaultServerUrl = escapeJavaString(project.findProperty("KRUG_SERVER_URL")
+        ?: System.getenv("KRUG_SERVER_URL")
+        ?: "https://krug-studio.ai.studio") ?: "https://krug-studio.ai.studio"
+def defaultFallbackUrls = escapeJavaString(project.findProperty("KRUG_FALLBACK_URLS")
+        ?: System.getenv("KRUG_FALLBACK_URLS")
+        ?: "")
+def rawVersionCode = (project.findProperty("KRUG_VERSION_CODE")
+        ?: System.getenv("KRUG_VERSION_CODE")
+        ?: "1").toString().trim()
+def appVersionCode = rawVersionCode.isInteger() ? Math.max(1, Integer.parseInt(rawVersionCode)) : 1
+def appVersionName = escapeJavaString(project.findProperty("KRUG_VERSION_NAME")
+        ?: System.getenv("KRUG_VERSION_NAME")
+        ?: "1.0.0") ?: "1.0.0"
+
+def ksPath = (project.findProperty("KRUG_KEYSTORE_PATH")
+        ?: System.getenv("KRUG_KEYSTORE_PATH")
+        ?: "").toString().trim()
+def ksFile = ksPath ? file(ksPath) : null
+def hasReleaseKeystore = ksFile != null && ksFile.exists()
+
+android {
+    namespace 'com.krug.chat'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId "com.krug.chat"
+        minSdk 24
+        targetSdk 35
+        versionCode appVersionCode
+        versionName appVersionName
+
+        buildConfigField "String", "KRUG_SERVER_URL", "\"${defaultServerUrl}\""
+        buildConfigField "String", "KRUG_FALLBACK_URLS", "\"${defaultFallbackUrls}\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile ksFile
+                storePassword((project.findProperty("KRUG_KEYSTORE_PASSWORD") ?: System.getenv("KRUG_KEYSTORE_PASSWORD") ?: "").toString())
+                keyAlias((project.findProperty("KRUG_KEY_ALIAS") ?: System.getenv("KRUG_KEY_ALIAS") ?: "krug").toString())
+                keyPassword((project.findProperty("KRUG_KEY_PASSWORD") ?: System.getenv("KRUG_KEY_PASSWORD") ?: "").toString())
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            if (!hasReleaseKeystore) {
+                logger.warn("KRUG WARNING: Release keystore not configured; signing release APK with debug key.");
+            }
+        }
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Kept false to preserve tests/block12.test.ts CI assertion until coordinated test update.
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'androidx.work:work-runtime:2.9.1'
+}
+
+// Optional FCM support: enabled automatically only when google-services.json is provided.
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}

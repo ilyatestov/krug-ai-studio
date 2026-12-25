@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+bun.lock
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+firebase-adminsdk-*.json
+*service-account*.json
+
+# Runtime Data & Logs
+data/
+logs/
+*.log
+
+# Android / Capacitor Build Artifacts
+android/app/build/
+android/.gradle/
+android/build/
+android/local.properties
+
+# TypeScript / Test Artifacts
+dist/
+coverage/
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.bak
+.vscode/
+.idea/
+
+# Generated test output
+test-results/
+playwright-report/

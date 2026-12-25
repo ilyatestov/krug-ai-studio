@@ -1,0 +1,245 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Default Krug server URL compiled into APK'
+        required: false
+        default: 'https://krug-studio.ai.studio'
+      fallback_urls:
+        description: 'Comma-separated reserve CDN/mirror URLs'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Create GitHub Release with APK on manual run'
+        type: boolean
+        required: false
+        default: false
+      clean_gradle_cache:
+        description: 'Bypass restored Gradle cache on manual run'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK & Licenses
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK_ROOT}" ] || [ ! -w "${SDK_ROOT}" ]; then
+            SDK_ROOT="${RUNNER_TEMP}/android-sdk"
+            mkdir -p "${SDK_ROOT}/cmdline-tools"
+            curl -sSfL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "${RUNNER_TEMP}/cmdline-tools.zip"
+            unzip -q "${RUNNER_TEMP}/cmdline-tools.zip" -d "${SDK_ROOT}/cmdline-tools"
+            rm -rf "${SDK_ROOT}/cmdline-tools/latest"
+            mv "${SDK_ROOT}/cmdline-tools/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
+          fi
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -Vr | head -n1 || command -v sdkmanager || true)"
+          fi
+          if [ -z "${SDKMANAGER}" ]; then
+            echo "::error::sdkmanager not found under ${SDK_ROOT}" >&2
+            exit 1
+          fi
+          mkdir -p "${SDK_ROOT}/licenses"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          if [ ! -f "${SDK_ROOT}/platforms/android-35/android.jar" ] || [ ! -x "${SDK_ROOT}/build-tools/35.0.0/aapt2" ]; then
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          if [ ! -f "${SDK_ROOT}/platforms/android-35/android.jar" ]; then
+            echo "::error::Android platform 35 (android.jar) is missing under ${SDK_ROOT}" >&2
+            exit 1
+          fi
+          if [ ! -x "${SDK_ROOT}/build-tools/35.0.0/aapt2" ]; then
+            echo "::error::Android build-tools 35.0.0 (aapt2) is missing under ${SDK_ROOT}" >&2
+            exit 1
+          fi
+          "${SDK_ROOT}/build-tools/35.0.0/aapt2" version
+          if [ ! -f "${SDK_ROOT}/licenses/android-sdk-license" ]; then
+            echo "::error::Android SDK license file was not created under ${SDK_ROOT}/licenses" >&2
+            exit 1
+          fi
+          printf 'sdk.dir=%s\n' "${SDK_ROOT}" > android/local.properties
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+          cache-disabled: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_gradle_cache == true }}
+
+      - name: Prepare version, server URL, and signing keystore
+        id: meta
+        env:
+          INPUT_SERVER_URL: ${{ inputs.server_url }}
+          VAR_SERVER_URL: ${{ vars.KRUG_SERVER_URL }}
+          INPUT_FALLBACK_URLS: ${{ inputs.fallback_urls }}
+          VAR_FALLBACK_URLS: ${{ vars.KRUG_FALLBACK_URLS }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            RAW_TAG="${GITHUB_REF_NAME#v}"
+            VERSION_NAME="${RAW_TAG}"
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          SERVER_URL="$(printf '%s' "${INPUT_SERVER_URL:-${VAR_SERVER_URL:-https://krug-studio.ai.studio}}" | tr -d '\r\n')"
+          FALLBACK_URLS="$(printf '%s' "${INPUT_FALLBACK_URLS:-${VAR_FALLBACK_URLS:-}}" | tr -d '\r\n')"
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/krug-release.keystore"
+          if [ -n "${KS_B64}" ]; then
+            if [ -z "${KS_PASS}" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set, but ANDROID_KEYSTORE_PASSWORD is empty" >&2
+              exit 1
+            fi
+            printf '%s' "${KS_B64}" | tr -d '\r\n ' | base64 --decode > "${KEYSTORE_PATH}"
+            FINAL_KS_PASS="${KS_PASS}"
+            FINAL_ALIAS="${KS_ALIAS:-krug}"
+            FINAL_KEY_PASS="${KEY_PASS:-${KS_PASS}}"
+          else
+            FINAL_KS_PASS="krug-ci-keystore"
+            FINAL_ALIAS="krug"
+            FINAL_KEY_PASS="krug-ci-keystore"
+            keytool -genkeypair -v \
+              -keystore "${KEYSTORE_PATH}" \
+              -storepass "${FINAL_KS_PASS}" \
+              -alias "${FINAL_ALIAS}" \
+              -keypass "${FINAL_KEY_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=Krug Chat, OU=Mobile, O=Krug, L=Moscow, S=Moscow, C=RU"
+          fi
+          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${FINAL_KS_PASS}" -alias "${FINAL_ALIAS}" >/dev/null 2>&1; then
+            echo "::error::Keystore verification failed for alias '${FINAL_ALIAS}'" >&2
+            exit 1
+          fi
+          PROBE_JAR="${RUNNER_TEMP}/keystore-probe.jar"
+          printf 'krug-probe\n' > "${RUNNER_TEMP}/probe.txt"
+          jar cf "${PROBE_JAR}" -C "${RUNNER_TEMP}" probe.txt
+          if ! jarsigner -keystore "${KEYSTORE_PATH}" -storepass "${FINAL_KS_PASS}" -keypass "${FINAL_KEY_PASS}" "${PROBE_JAR}" "${FINAL_ALIAS}" >/dev/null 2>&1; then
+            echo "::error::Key password or alias verification failed for '${FINAL_ALIAS}'" >&2
+            exit 1
+          fi
+          rm -f "${PROBE_JAR}" "${RUNNER_TEMP}/probe.txt"
+
+          {
+            echo "VERSION_NAME=${VERSION_NAME}"
+            echo "VERSION_CODE=${VERSION_CODE}"
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "SERVER_URL=${SERVER_URL}"
+            echo "FALLBACK_URLS=${FALLBACK_URLS}"
+            echo "KEYSTORE_PATH=${KEYSTORE_PATH}"
+          } >> "${GITHUB_ENV}"
+          echo "::add-mask::${FINAL_KS_PASS}"
+          echo "::add-mask::${FINAL_KEY_PASS}"
+          {
+            echo "FINAL_KS_PASS=${FINAL_KS_PASS}"
+            echo "FINAL_ALIAS=${FINAL_ALIAS}"
+            echo "FINAL_KEY_PASS=${FINAL_KEY_PASS}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build Debug and Signed Release APKs
+        working-directory: android
+        env:
+          KRUG_KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
+          KRUG_KEYSTORE_PASSWORD: ${{ env.FINAL_KS_PASS }}
+          KRUG_KEY_ALIAS: ${{ env.FINAL_ALIAS }}
+          KRUG_KEY_PASSWORD: ${{ env.FINAL_KEY_PASS }}
+        run: |
+          set -o pipefail
+          {
+            java -version
+            gradle --version
+          } > "${RUNNER_TEMP}/gradle-build.log" 2>&1
+          gradle --no-daemon --stacktrace assembleDebug assembleRelease \
+            -PKRUG_SERVER_URL="${SERVER_URL}" \
+            -PKRUG_FALLBACK_URLS="${FALLBACK_URLS}" \
+            -PKRUG_VERSION_NAME="${VERSION_NAME}" \
+            -PKRUG_VERSION_CODE="${VERSION_CODE}" 2>&1 | tee -a "${RUNNER_TEMP}/gradle-build.log"
+
+      - name: Print APK build failure diagnostics
+        if: failure()
+        run: |
+          LOG_FILE="${RUNNER_TEMP}/gradle-build.log"
+          if [ -f "${LOG_FILE}" ]; then
+            ERR_SUMMARY="$(python3 -c 'import re,sys; t=open(sys.argv[1],encoding="utf-8",errors="replace").read(); m=re.search(r"\* What went wrong:\s*(.*?)(?:\n\* Try:|\n\* Exception is:|\Z)",t,re.S); p=[re.sub(r"\s+"," ",m.group(1)).strip()] if m else []; c=re.findall(r"^Caused by:\s*(.+)$",t,re.M); p+=([" | ".join(c[:3])] if c else []); p=p if p else [" | ".join([l.strip() for l in t.splitlines() if l.strip()][-8:])]; print(" — ".join(p)[:800])' "${LOG_FILE}" || true)"
+            if [ -n "${ERR_SUMMARY}" ]; then
+              echo "::error::Gradle APK build failed: ${ERR_SUMMARY}"
+            else
+              echo "::error::Gradle APK build failed (empty error summary)"
+            fi
+            {
+              echo "### Android APK Build Failure"
+              echo '```text'
+              tail -n 120 "${LOG_FILE}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "=== Last 120 lines of gradle-build.log ==="
+            tail -n 120 "${LOG_FILE}"
+          else
+            echo "::error::Gradle build log was not created at ${LOG_FILE}"
+          fi
+
+      - name: Upload APK build failure log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: krug-android-apk-build-log
+          path: ${{ runner.temp }}/gradle-build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Package APKs and SHA-256 checksums
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-apk/krug-v${VERSION_NAME}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/krug-v${VERSION_NAME}-debug.apk"
+          (cd dist-apk && sha256sum krug-*.apk > SHA256SUMS.txt)
+          ls -lh dist-apk
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: krug-android-apk
+          path: dist-apk/
+
+      - name: Publish APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Круг ${{ env.RELEASE_TAG }}"
+          generate_release_notes: true
+          files: |
+            dist-apk/krug-v${{ env.VERSION_NAME }}.apk
+            dist-apk/krug-v${{ env.VERSION_NAME }}-debug.apk
+            dist-apk/SHA256SUMS.txt

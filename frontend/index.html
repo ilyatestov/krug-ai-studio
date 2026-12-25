@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="description" content="Командный и корпоративный чат реального времени Круг">
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Круг">
+<meta property="og:title" content="Круг — чат">
+<meta property="og:description" content="Командный и корпоративный чат реального времени Круг">
+<meta property="og:type" content="website">
+<title>Круг — чат</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="offlineBanner" role="status" aria-live="polite">Нет соединения с сервером — сообщения будут отправлены при восстановлении сети</div>
+<div id="swUpdateBanner" class="hidden" role="status" aria-live="polite">
+  <span>Доступна новая версия приложения</span>
+  <div class="sw-update-actions">
+    <button id="swUpdateBtn" type="button" class="sm">Обновить</button>
+    <button id="swUpdateDismissBtn" type="button" class="ghost sm">Позже</button>
+  </div>
+</div>
+<header class="topbar">
+  <div class="header-left">
+    <button id="mobileBackBtn" class="ghost sm" type="button" aria-label="Назад к чатам">← Чаты</button>
+    <button id="sidebarToggleBtn" class="ghost sm icon-btn hidden" type="button" title="Показать или скрыть список чатов" aria-label="Показать или скрыть список чатов" aria-pressed="false"></button>
+    <div class="brand-wrap">
+      <img class="brand-logo" src="/icon-192.png" alt="Круг" width="28" height="28">
+      <span class="brand-title">Круг</span>
+      <button id="wsStatus" type="button" class="ws-state off hidden" role="status" title="Нажмите для переподключения">Офлайн</button>
+    </div>
+  </div>
+  <div class="header-right">
+    <button id="quickSwitchBtn" class="ghost sm hidden" type="button" title="Глобальный поиск по чатам, сообщениям и людям (Ctrl+K)" aria-label="Глобальный поиск">Поиск <span class="kbd-hint hide-mobile">Ctrl+K</span></button>
+    <button id="helpBtn" class="ghost sm icon-btn" type="button" title="Справка и горячие клавиши (?)" aria-label="Справка и горячие клавиши">?</button>
+    <button id="installPwaBtn" class="ghost sm hidden" type="button" aria-label="Установить приложение">Установить</button>
+    <button id="adminBtn" class="ghost sm hidden" type="button">Админ</button>
+    <button id="themeBtn" class="ghost sm icon-btn" type="button" title="Сменить тему оформления" aria-label="Сменить тему"></button>
+    <button id="logoutBtn" class="ghost sm hidden" type="button" aria-label="Выйти из аккаунта">Выйти</button>
+  </div>
+</header>
+
+<section id="auth" role="form" aria-label="Форма входа">
+  <div class="auth-hero">
+    <img src="/icon-192.png" alt="Круг" width="42" height="42">
+    <div>
+      <h2>Добро пожаловать в Круг</h2>
+      <p class="auth-subtitle">Командный и корпоративный мессенджер</p>
+    </div>
+  </div>
+  <label for="u">Имя пользователя</label>
+  <input id="u" autocomplete="username" placeholder="latin_name">
+  <label for="p">Пароль</label>
+  <div class="password-field">
+    <input id="p" type="password" autocomplete="current-password" placeholder="Минимум 6 символов">
+    <button id="togglePassBtn" type="button" class="password-toggle" aria-label="Показать пароль" aria-pressed="false" title="Показать пароль"></button>
+  </div>
+  <div id="totpWrap" class="hidden">
+    <label for="totp">Код 2FA (TOTP)</label>
+    <input id="totp" inputmode="numeric" placeholder="6 цифр">
+  </div>
+  <div class="auth-actions">
+    <button id="loginBtn" type="button">Войти</button>
+    <button id="regBtn" type="button" class="secondary">Регистрация</button>
+  </div>
+  <div id="oauthProvidersBox" class="stack">
+    <div class="auth-divider">или</div>
+    <button id="googleLoginBtn" type="button" class="secondary">Войти через Google</button>
+    <div id="extraOAuthBtns" class="stack"></div>
+  </div>
+  <p id="authErr" role="alert"></p>
+</section>
+<footer class="auth-footer" aria-label="О приложении">
+  <span>Круг</span>
+  <span aria-hidden="true">·</span>
+  <span>Корпоративный чат</span>
+  <span aria-hidden="true">·</span>
+  <span>E2EE-шифрование</span>
+  <span aria-hidden="true">·</span>
+  <span>Работает офлайн</span>
+</footer>
+
+<div id="app">
+  <aside id="sidebar" aria-label="Список чатов">
+    <div id="sidebarTools">
+      <div class="sidebar-search-row">
+        <div class="search-input-wrap" id="chatSearchWrap">
+          <input id="chatSearchInput" placeholder="Фильтр чатов…" aria-label="Фильтр чатов">
+        </div>
+        <button id="globalSearchBtn" type="button" class="secondary sm icon-btn" title="Глобальный поиск по сообщениям и людям (Ctrl+K)" aria-label="Глобальный поиск"></button>
+      </div>
+      <div id="sidebarTabs" role="tablist" aria-label="Папки чатов">
+        <button id="tabFolderAll" type="button" class="sm folder-tab active" data-folder="all">Все</button>
+        <button id="tabFolderDirect" type="button" class="secondary sm folder-tab" data-folder="direct">Личные</button>
+        <button id="tabFolderGroup" type="button" class="secondary sm folder-tab" data-folder="group">Группы</button>
+        <button id="tabFolderChannel" type="button" class="secondary sm folder-tab" data-folder="channel">Каналы</button>
+        <button id="tabFolderUnread" type="button" class="secondary sm folder-tab" data-folder="unread" aria-label="Чаты с непрочитанными сообщениями">Новые</button>
+        <button id="tabFolderArchived" type="button" class="secondary sm folder-tab" data-folder="archived">Архив</button>
+      </div>
+      <button id="savedChatBtn" type="button" class="secondary sm saved-quick-btn" aria-label="Открыть Избранное">
+        <span class="saved-quick-left" id="savedQuickLabel">Избранное</span>
+        <span class="muted-text">Заметки</span>
+      </button>
+      <div id="workspaceBar" class="workspace-bar">
+        <select id="workspaceSelect" aria-label="Рабочее пространство">
+          <option value="">Все пространства</option>
+        </select>
+        <button id="workspaceManageBtn" type="button" class="secondary sm icon-btn" title="Управление рабочими пространствами" aria-label="Управление рабочими пространствами"></button>
+      </div>
+    </div>
+    <div id="chatlist"></div>
+    <nav id="sidebarNav" aria-label="Основная навигация">
+      <button id="newChatBtn" type="button">+ Чат</button>
+      <button id="notifBtn" type="button" class="secondary" aria-label="Уведомления">Уведомл. <span id="notifCount" class="badge tabular-nums hidden">0</span></button>
+      <button id="profileBtn" type="button" class="secondary">Профиль</button>
+    </nav>
+  </aside>
+  <main id="main">
+    <div id="dropOverlay" aria-hidden="true">Отпустите файл для отправки в текущий чат</div>
+    <div id="chatHeader">
+      <div class="chat-header-left">
+        <span id="chatHeaderAvatar" class="avatar tone-0 hidden" aria-hidden="true">К</span>
+        <div id="chatHeaderInfo">
+          <div id="chatHeaderTitle">Выберите чат</div>
+          <div id="chatHeaderMeta" class="tabular-nums"></div>
+        </div>
+      </div>
+      <div id="chatHeaderActions">
+        <button id="sharedMediaBtn" type="button" class="secondary sm icon-btn" title="Медиа, файлы, голосовые и ссылки" aria-label="Медиа и файлы чата"></button>
+        <button id="selectModeBtn" type="button" class="secondary sm icon-btn" title="Выделить сообщения" aria-label="Выделить сообщения"></button>
+        <button id="pinChatBtn" type="button" class="secondary sm icon-btn" title="Закрепить чат наверху" aria-label="Закрепить чат наверху"></button>
+        <button id="muteChatBtn" type="button" class="secondary sm icon-btn" title="Уведомления чата" aria-label="Отключить уведомления чата"></button>
+        <button id="searchToggleBtn" type="button" class="secondary sm icon-btn" title="Поиск сообщений (/)" aria-label="Поиск сообщений"></button>
+        <button id="membersBtn" type="button" class="secondary sm icon-btn" title="Участники" aria-label="Участники"></button>
+        <button id="chatSettingsBtn" type="button" class="secondary sm icon-btn" title="Настройки чата" aria-label="Настройки чата"></button>
+      </div>
+    </div>
+    <div id="pinnedBanner" role="region" aria-label="Закрепленное сообщение">
+      <button id="pinnedJumpBtn" type="button" aria-label="Перейти к закрепленному сообщению"></button>
+      <div class="pinned-banner-controls">
+        <span id="pinnedCountLabel" class="pinned-count-label tabular-nums hidden"></span>
+        <button id="pinnedListBtn" type="button" class="secondary sm hidden" title="Показать все закрепленные сообщения" aria-label="Все закрепленные">Все</button>
+        <button id="unpinBtn" type="button" class="secondary sm hidden" aria-label="Открепить сообщение">✕</button>
+      </div>
+    </div>
+    <div id="searchBar">
+      <div class="search-bar-main">
+        <input id="msgSearchInput" placeholder="Поиск по сообщениям…" aria-label="Поиск по сообщениям">
+        <button id="msgSearchBtn" type="button" class="sm">Найти</button>
+        <button id="msgSearchClearBtn" type="button" class="secondary sm" aria-label="Сбросить поиск">✕</button>
+      </div>
+      <div class="search-bar-filters">
+        <select id="msgSearchType" aria-label="Тип сообщения">
+          <option value="all">Все типы</option>
+          <option value="media">Медиа</option>
+          <option value="file">Файлы</option>
+          <option value="voice">Голосовые</option>
+          <option value="links">Ссылки</option>
+          <option value="poll">Опросы</option>
+        </select>
+        <select id="msgSearchSender" aria-label="Автор сообщения">
+          <option value="">Все авторы</option>
+        </select>
+        <input id="msgSearchDateFrom" type="date" aria-label="Дата с">
+        <input id="msgSearchDateTo" type="date" aria-label="Дата по">
+      </div>
+    </div>
+    <div id="messagesWrap">
+      <div id="messages" aria-live="polite"></div>
+      <button id="scrollBottomBtn" type="button" class="hidden" title="В конец чата" aria-label="Прокрутить вниз">
+        <span id="scrollUnreadBadge" class="badge tabular-nums hidden">0</span>
+      </button>
+    </div>
+    <div id="typingBar"></div>
+    <div id="uploadProgressWrap" role="status" aria-live="polite">
+      <span id="uploadProgressLabel" class="tabular-nums">Загрузка…</span>
+      <div class="upload-progress-track">
+        <div id="uploadProgressBar" class="upload-progress-fill"></div>
+      </div>
+    </div>
+    <div id="replyBanner">
+      <span id="replyText"></span>
+      <button id="cancelReplyBtn" type="button" class="secondary sm" aria-label="Отменить ответ">✕</button>
+    </div>
+    <div id="selectionBar" class="hidden" role="region" aria-label="Действия с выделенными сообщениями">
+      <span id="selectionCount" class="tabular-nums">Выбрано: 0</span>
+      <div class="selection-bar-actions">
+        <button id="selectionForwardBtn" type="button" class="sm">Переслать</button>
+        <button id="selectionDeleteBtn" type="button" class="danger sm">Удалить</button>
+        <button id="selectionCancelBtn" type="button" class="secondary sm">Отмена</button>
+      </div>
+    </div>
+    <div id="composerWrap">
+      <div id="channelReadOnlyBar" class="hidden" role="status">В этом канале публикации доступны только администраторам</div>
+      <div id="mentionPopup" class="mention-popup hidden" role="listbox" aria-label="Упоминание участника"></div>
+      <div id="emojiPicker" class="emoji-picker hidden" role="dialog" aria-label="Выбор эмодзи"></div>
+      <div id="voiceRecordBar" class="voice-record-bar hidden" role="status" aria-live="polite">
+        <span class="voice-record-status">
+          <span class="voice-rec-dot" aria-hidden="true"></span>
+          <span>Запись голосового</span>
+          <span id="voiceRecordTimer" class="tabular-nums">0:00</span>
+        </span>
+        <div class="voice-record-actions">
+          <button id="voiceCancelBtn" type="button" class="secondary sm">Отмена</button>
+          <button id="voiceSendBtn" type="button" class="sm">Отправить</button>
+        </div>
+      </div>
+      <div id="formatToolbar">
+        <div class="format-btns" role="toolbar" aria-label="Форматирование текста">
+          <button type="button" data-md="bold" title="Жирный (**текст**)"><b>B</b></button>
+          <button type="button" data-md="italic" title="Курсив (*текст*)"><i>I</i></button>
+          <button type="button" data-md="code" title="Встроенный код (`код`)">Код</button>
+          <button type="button" data-md="codeblock" title="Блок кода (```)">Блок</button>
+          <button type="button" data-md="list" title="Список (- пункт)">Список</button>
+        </div>
+        <div class="format-toolbar-right">
+          <span class="composer-hint">Enter — отправить · Shift+Enter — перенос · Ctrl+V — фото</span>
+          <button id="callBtn" type="button" class="secondary sm icon-btn" title="Начать аудио/видеозвонок" aria-label="Начать аудио/видеозвонок"></button>
+          <button id="tasksBtn" type="button" class="secondary sm icon-btn" title="Задачи и чек-лист чата" aria-label="Задачи и чек-лист чата"></button>
+          <button id="scheduleBtn" type="button" class="secondary sm icon-btn" title="Отложенные сообщения" aria-label="Отложенные сообщения"></button>
+        </div>
+      </div>
+      <form id="composer">
+        <input id="fileInput" type="file" class="hidden" aria-label="Выбор файла для отправки">
+        <button id="attachBtn" type="button" class="secondary icon-btn" title="Прикрепить файл (или перетащите в чат)" aria-label="Прикрепить файл"></button>
+        <button id="emojiBtn" type="button" class="secondary icon-btn" title="Вставить эмодзи" aria-label="Вставить эмодзи"></button>
+        <button id="pollBtn" type="button" class="secondary icon-btn" title="Создать опрос" aria-label="Создать опрос"></button>
+        <button id="voiceBtn" type="button" class="secondary icon-btn" title="Записать голосовое сообщение" aria-label="Записать голосовое сообщение"></button>
+        <textarea id="msgInput" rows="1" placeholder="Сообщение…" title="Поддерживается **жирный**, *курсив*, `код`, ссылки, @упоминания" aria-label="Текст сообщения"></textarea>
+        <button id="sendBtn" type="submit" aria-label="Отправить" title="Отправить (Enter)"></button>
+      </form>
+    </div>
+  </main>
+</div>
+
+<div id="lightboxOverlay" class="hidden" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
+  <div class="lightbox-topbar">
+    <span id="lightboxCounter" class="tabular-nums">1 / 1</span>
+    <div class="lightbox-actions">
+      <button id="lightboxJumpBtn" type="button" class="secondary sm">К сообщению</button>
+      <button id="lightboxDownloadBtn" type="button" class="secondary sm">Скачать</button>
+      <button id="lightboxCloseBtn" type="button" class="secondary sm icon-btn" aria-label="Закрыть просмотр">✕</button>
+    </div>
+  </div>
+  <div class="lightbox-stage">
+    <button id="lightboxPrevBtn" type="button" class="lightbox-nav-btn" aria-label="Предыдущее изображение"></button>
+    <img id="lightboxImg" alt="Изображение" referrerpolicy="no-referrer">
+    <button id="lightboxNextBtn" type="button" class="lightbox-nav-btn" aria-label="Следующее изображение"></button>
+  </div>
+  <div id="lightboxCaption" class="lightbox-caption"></div>
+</div>
+
+<div id="incomingCallBanner" class="incoming-call-banner hidden" role="alertdialog" aria-live="assertive" aria-label="Входящий звонок"></div>
+<div id="callOverlay" class="call-overlay hidden" role="dialog" aria-label="Активный звонок"></div>
+
+<div id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div id="modalCard">
+    <div id="modalHeader">
+      <b id="modalTitle"></b>
+      <button id="modalCloseBtn" type="button" class="secondary sm" aria-label="Закрыть">✕</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

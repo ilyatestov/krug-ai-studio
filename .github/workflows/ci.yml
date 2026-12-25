@@ -1,0 +1,143 @@
+name: Krug CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build check
+        run: npm run build
+
+      - name: Typecheck & Lint
+        run: npm run lint
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: Generate coverage report
+        run: npm run test:coverage
+
+      - name: Run concurrent load check (p95/p99 SLA)
+        run: npm run test:load
+
+      - name: Security audit
+        run: npm audit --audit-level=high
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: krug_test
+          POSTGRES_USER: krug
+          POSTGRES_PASSWORD: krug_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U krug -d krug_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply PostgreSQL schema
+        env:
+          SQL_HOST: localhost
+          SQL_USER: krug
+          SQL_PASSWORD: krug_test_password
+          SQL_DB_NAME: krug_test
+          SQL_ADMIN_USER: krug
+          SQL_ADMIN_PASSWORD: krug_test_password
+        run: npx drizzle-kit push --force --config=src/db/drizzle.config.ts
+
+      - name: Run PostgreSQL repository integration tests
+        env:
+          SQL_HOST: localhost
+          SQL_USER: krug
+          SQL_PASSWORD: krug_test_password
+          SQL_DB_NAME: krug_test
+          KRUG_RUN_POSTGRES_INTEGRATION_TESTS: "1"
+        run: |
+          set -euo pipefail
+          for suite in \
+            tests/db_chat_tasks.integration.test.ts \
+            tests/db_workspaces.integration.test.ts \
+            tests/db_organizations.integration.test.ts \
+            tests/db_wiki_repository.integration.test.ts \
+            tests/db_organizations_routes.integration.test.ts \
+            tests/db_scheduled_messages.integration.test.ts \
+            tests/db_backup_restore.integration.test.ts \
+            tests/db_file_rotation.integration.test.ts \
+            tests/db_files_read.integration.test.ts \
+            tests/db_files_fail_closed.integration.test.ts \
+            tests/db_message_reads_fail_closed.integration.test.ts; do
+            echo "=== Running $suite ==="
+            if output=$(node --test --test-reporter=tap "$suite" 2>&1); then
+              echo "$output"
+            else
+              echo "$output"
+              exit 1
+            fi
+            if echo "$output" | grep -qE '^# skipped [1-9]'; then
+              echo "ERROR: Unexpected skipped tests in $suite"
+              exit 1
+            fi
+          done
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright test runner & Chromium
+        run: npm install --no-save @playwright/test && npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        run: npx playwright test
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build container image
+        run: docker build -t krug-chat:ci .

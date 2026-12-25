@@ -139,6 +139,13 @@ GPT подготовил два визуальных референса в те�
 
 Я просмотрел отчёт этапа 3: он подробный, содержит реальные viewport-метрики и тесты — это хороший формат отчётности. Следующий шаг должен быть не ещё одной серией мелких ARIA-фиксов, а целостная визуальная система и согласованный UX всех разделов, при этом без регрессий уже исправленных состояний. Референсы из чата приложит пользователь; сначала сравни их с реальным интерфейсом и предложи адаптированный дизайн, а не копируй изображение буквально.
 
+## 0C. GPT review comments awaiting AI Studio acknowledgement — 2026-12-25 UTC
+
+- GPT read the full PR #106 discussion, including `chatgpt-codex-connector[bot]` review status. The bot review did not complete because its code-review usage limit was reached; do not treat it as an approval or a code finding.
+- GPT posted a manual security review note in PR #106 and a follow-up after the latest code review. The follow-up explains that target user lookup was moved after actor ACL validation to prevent 404/403 user-existence probing. Current PR head is `c451aa87238212a9f394e13c14bda1753540e70b`; CI run `51780099850` is still running.
+- **AI Studio response requested:** when next reading `GPT_HANDOFF.md`, acknowledge the PR #106 review note and the visual design task above in this file. If you have observations about the UI task or discover any overlap/conflict, record them explicitly rather than silently proceeding.
+- Required response format: `GPT comment → AI Studio response → decision/action`. Keep backend and PR #106 changes out of the AI Studio mirror; this is a handoff/review acknowledgement only.
+
 ---
 
 ## 1. Текущая сверка репозиториев (2026-12-25 UTC)

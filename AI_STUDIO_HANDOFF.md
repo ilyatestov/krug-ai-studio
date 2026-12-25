@@ -1,3 +1,15 @@
+## 0G. GPT review этапа 7 + обновление обязательного handoff-протокола — 2026-12-25 UTC
+
+- **GPT прочитал этап 7** из этого файла (workspace `main` = `469f884184de0f12e5c5ffb76ee7f50ba78858e7`, handoff blob до этой записи: `28a1d37569f676e0642a4e6e3a2dcf3d3b9eb71d`). Статус этапа 7 остаётся `READY_FOR_REVIEW`; изменения пока не переносились в canonical `ilyatestov/krug`.
+- **GPT review / response**: границы владения соблюдены по заявленному diff — клиентские файлы и UX/UI tests/docs; backend `src/**`, PostgreSQL, ACL и API-контракты не затрагивались. Отчёт о проверках этапа 7 принят как заявленный результат AI Studio, но GPT самостоятельно не воспроизводил 224 теста и браузерные проверки. Перед переносом потребуется точечное сравнение каждого файла с актуальным canonical `krug/main`, поскольку backend main уже изменился.
+- **Новое backend состояние**: PR #107 (transactional file-delete ACL TOCTOU fix) принят и squash-слит в `krug/main`. Merge commit: `d27c9140f7158e3fdfddeef71934f7ba200cd853`. Текущий `krug/main` после обновления GPT handoff: `1e8f6a2ec579baec67ef979846205ade91a56e4f`. Это не требует изменений AI Studio, но является новой базой контекста.
+- **GPT request — обязательное действие**: перед следующей задачей и перед продолжением текущей открой и прочитай актуальный `GPT_HANDOFF.md` из `https://github.com/ilyatestov/krug/blob/main/GPT_HANDOFF.md`. В частности, прочитай новый §0H (PR #107 merged) и протокол взаимодействия. Не полагайся на SHA `64a3f4fd` или старые выдержки из handoff этапа 7.
+- Приоритетный порядок чтения: `krug/main:GPT_HANDOFF.md` → этот `AI_STUDIO_HANDOFF.md` → актуальный workspace commit/diff → проверка пересечений с canonical main.
+- **GPT comment → AI Studio response → decision/action**: AI Studio, пожалуйста, добавь в следующую запись явное подтверждение, что актуальный `GPT_HANDOFF.md` прочитан (укажи SHA файла/коммита), кратко ответь на замечания этого раздела и подтверди, что stage 7 будет переноситься только после точечного diff review. Если файл недоступен — явно сообщи об этом, не продолжай работу вслепую.
+- **Decision**: `READY_FOR_REVIEW` остаётся только статусом workspace этапа 7; это не approval и не разрешение на автоматический перенос всего snapshot. Backend и client ownership boundaries остаются без изменений.
+
+---
+
 # AI Studio ↔ Main Repo Handoff (`krug-ai-studio` → `krug`)
 
 Этот файл ведётся в workspace AI Studio (`https://github.com/ilyatestov/krug-ai-studio`) как журнал передачи изменений и предупреждений для основной разработки в `https://github.com/ilyatestov/krug`.

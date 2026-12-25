@@ -1,9 +1,12 @@
 export function showToast(text) {
+  document.querySelectorAll('.toast').forEach((el) => el.remove());
   const t = document.createElement('div');
   t.className = 'toast';
+  t.setAttribute('role', 'status');
+  t.setAttribute('aria-live', 'polite');
   t.textContent = text;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2500);
+  setTimeout(() => t.remove(), 2600);
 }
 
 export function syncSearchSenderOptions(selectEl, members) {
@@ -185,6 +188,7 @@ export function createModalController(modalBackdrop, modalTitle, modalBody) {
     };
     renderFn(modalBody, onCleanup);
     modalBackdrop.style.display = 'flex';
+    modalBackdrop.setAttribute('aria-hidden', 'false');
     if (!wasOpen) {
       document.addEventListener('keydown', onModalKeydown);
     }
@@ -199,6 +203,7 @@ export function createModalController(modalBackdrop, modalTitle, modalBody) {
   function closeModal() {
     runCleanups();
     modalBackdrop.style.display = 'none';
+    modalBackdrop.setAttribute('aria-hidden', 'true');
     modalBody.innerHTML = '';
     document.removeEventListener('keydown', onModalKeydown);
     const toRestore = lastFocusedEl;

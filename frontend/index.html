@@ -89,7 +89,7 @@
   <span>Работает офлайн</span>
 </footer>
 
-<div id="app">
+<div id="app" aria-hidden="true">
   <aside id="sidebar" aria-label="Список чатов">
     <div id="sidebarTools">
       <div class="sidebar-search-row">
@@ -99,12 +99,12 @@
         <button id="globalSearchBtn" type="button" class="secondary sm icon-btn" title="Глобальный поиск по сообщениям и людям (Ctrl+K)" aria-label="Глобальный поиск"></button>
       </div>
       <div id="sidebarTabs" role="tablist" aria-label="Папки чатов">
-        <button id="tabFolderAll" type="button" class="sm folder-tab active" data-folder="all">Все</button>
-        <button id="tabFolderDirect" type="button" class="secondary sm folder-tab" data-folder="direct">Личные</button>
-        <button id="tabFolderGroup" type="button" class="secondary sm folder-tab" data-folder="group">Группы</button>
-        <button id="tabFolderChannel" type="button" class="secondary sm folder-tab" data-folder="channel">Каналы</button>
-        <button id="tabFolderUnread" type="button" class="secondary sm folder-tab" data-folder="unread" aria-label="Чаты с непрочитанными сообщениями">Новые</button>
-        <button id="tabFolderArchived" type="button" class="secondary sm folder-tab" data-folder="archived">Архив</button>
+        <button id="tabFolderAll" type="button" role="tab" aria-selected="true" class="sm folder-tab active" data-folder="all">Все</button>
+        <button id="tabFolderDirect" type="button" role="tab" aria-selected="false" class="secondary sm folder-tab" data-folder="direct">Личные</button>
+        <button id="tabFolderGroup" type="button" role="tab" aria-selected="false" class="secondary sm folder-tab" data-folder="group">Группы</button>
+        <button id="tabFolderChannel" type="button" role="tab" aria-selected="false" class="secondary sm folder-tab" data-folder="channel">Каналы</button>
+        <button id="tabFolderUnread" type="button" role="tab" aria-selected="false" class="secondary sm folder-tab" data-folder="unread" aria-label="Чаты с непрочитанными сообщениями">Новые</button>
+        <button id="tabFolderArchived" type="button" role="tab" aria-selected="false" class="secondary sm folder-tab" data-folder="archived">Архив</button>
       </div>
       <button id="savedChatBtn" type="button" class="secondary sm saved-quick-btn" aria-label="Открыть Избранное">
         <span class="saved-quick-left" id="savedQuickLabel">Избранное</span>
@@ -124,7 +124,7 @@
       <button id="profileBtn" type="button" class="secondary">Профиль</button>
     </nav>
   </aside>
-  <main id="main">
+  <main id="main" class="no-chat">
     <div id="dropOverlay" aria-hidden="true">Отпустите файл для отправки в текущий чат</div>
     <div id="chatHeader">
       <div class="chat-header-left">
@@ -216,11 +216,11 @@
       </div>
       <div id="formatToolbar">
         <div class="format-btns" role="toolbar" aria-label="Форматирование текста">
-          <button type="button" data-md="bold" title="Жирный (**текст**)"><b>B</b></button>
-          <button type="button" data-md="italic" title="Курсив (*текст*)"><i>I</i></button>
-          <button type="button" data-md="code" title="Встроенный код (`код`)">Код</button>
-          <button type="button" data-md="codeblock" title="Блок кода (```)">Блок</button>
-          <button type="button" data-md="list" title="Список (- пункт)">Список</button>
+          <button type="button" data-md="bold" aria-label="Жирный" title="Жирный (**текст**)"><b>B</b></button>
+          <button type="button" data-md="italic" aria-label="Курсив" title="Курсив (*текст*)"><i>I</i></button>
+          <button type="button" data-md="code" aria-label="Встроенный код" title="Встроенный код (`код`)">Код</button>
+          <button type="button" data-md="codeblock" aria-label="Блок кода" title="Блок кода (```)">Блок</button>
+          <button type="button" data-md="list" aria-label="Список" title="Список (- пункт)">Список</button>
         </div>
         <div class="format-toolbar-right">
           <span class="composer-hint">Enter — отправить · Shift+Enter — перенос · Ctrl+V — фото</span>
@@ -262,7 +262,7 @@
 <div id="incomingCallBanner" class="incoming-call-banner hidden" role="alertdialog" aria-live="assertive" aria-label="Входящий звонок"></div>
 <div id="callOverlay" class="call-overlay hidden" role="dialog" aria-label="Активный звонок"></div>
 
-<div id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+<div id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true">
   <div id="modalCard">
     <div id="modalHeader">
       <b id="modalTitle"></b>

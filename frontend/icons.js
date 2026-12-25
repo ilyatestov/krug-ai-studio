@@ -125,11 +125,15 @@ export function createIcon(name, size = 16) {
   return svg;
 }
 
-export function setButtonIcon(btn, name, label = '', size = 16) {
+export function setButtonIcon(btn, name, label = '', size = 16, labelClass = '') {
   btn.textContent = '';
   btn.appendChild(createIcon(name, size));
   if (label) {
     const span = document.createElement('span');
+    if (labelClass) {
+      span.className = labelClass;
+      span.setAttribute('aria-hidden', 'true');
+    }
     span.textContent = label;
     btn.appendChild(span);
   }

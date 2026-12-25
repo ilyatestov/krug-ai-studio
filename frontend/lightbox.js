@@ -12,6 +12,23 @@ export function createLightboxController({
   let lastFocusedEl = null;
   let slideRequestSeq = 0;
 
+  function setStageError(text) {
+    const stage = dom.lightboxImg?.parentElement;
+    if (!stage) return;
+    let errEl = stage.querySelector('.lightbox-error');
+    if (!text) {
+      if (errEl) errEl.remove();
+      return;
+    }
+    if (!errEl) {
+      errEl = document.createElement('div');
+      errEl.className = 'lightbox-error';
+      errEl.setAttribute('role', 'status');
+      stage.appendChild(errEl);
+    }
+    errEl.textContent = text;
+  }
+
   function renderLightboxSlide() {
     if (!dom.lightboxOverlay || state.lightboxSlides.length === 0) return;
     if (state.lightboxIndex < 0) state.lightboxIndex = 0;
@@ -32,6 +49,7 @@ export function createLightboxController({
     if (dom.lightboxImg && slide.file) {
       const reqId = ++slideRequestSeq;
       dom.lightboxImg.alt = captionText || 'Изображение';
+      setStageError('');
       const cached = state.thumbUrlCache.get(slide.file.id);
       if (cached) {
         dom.lightboxImg.setAttribute('aria-busy', 'false');
@@ -48,6 +66,7 @@ export function createLightboxController({
               reqId === slideRequestSeq &&
               state.lightboxSlides[state.lightboxIndex]?.file?.id === slide.file.id
             ) {
+              setStageError('');
               dom.lightboxImg.src = url;
               dom.lightboxImg.setAttribute('aria-busy', 'false');
             }
@@ -58,6 +77,7 @@ export function createLightboxController({
               state.lightboxSlides[state.lightboxIndex]?.file?.id === slide.file.id
             ) {
               dom.lightboxImg.setAttribute('aria-busy', 'false');
+              setStageError('Не удалось загрузить изображение');
               if (typeof showToast === 'function') {
                 showToast('Не удалось загрузить изображение');
               }
@@ -83,6 +103,7 @@ export function createLightboxController({
 
   function closeLightbox() {
     slideRequestSeq += 1;
+    setStageError('');
     if (dom.lightboxOverlay) dom.lightboxOverlay.classList.add('hidden');
     if (dom.lightboxImg) {
       dom.lightboxImg.setAttribute('aria-busy', 'false');

@@ -79,6 +79,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "krug_prefs";
@@ -89,6 +91,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String STATE_TRUSTED_WEB_URL = "state_trusted_web_url";
     private static final long MAX_BASE64_SAVE_BYTES = 32L * 1024L * 1024L;
     private static final int MAX_SANITIZED_FILENAME_LEN = 180;
+    private static final Pattern SERVER_URL_FORBIDDEN_CHARS = Pattern.compile("[\\s\\u0000-\\u001F\\u007F\\\\?#]");
+    private static final AtomicInteger NOTIFICATION_ID_SEQ = new AtomicInteger(1000);
 
     private final ExecutorService fileIoExecutor = Executors.newSingleThreadExecutor();
     private final BiometricLockHelper biometricLockHelper = new BiometricLockHelper();
@@ -329,6 +333,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        biometricLockHelper.onColdStart(this, savedInstanceState != null);
+
         String restoredMirror = savedInstanceState != null
                 ? normalizeServerUrl(savedInstanceState.getString(STATE_ACTIVE_SERVER_URL))
                 : null;
@@ -344,14 +350,14 @@ public class MainActivity extends AppCompatActivity {
         if (restoredWebUrl != null) {
             failedMirrorsInCycle.clear();
             if (activeServerUrl.isEmpty()) {
-                activeServerUrl = getConfiguredServerUrl();
+                activeServerUrl = resolveMatchingServerBase(restoredWebUrl);
             }
             if (webView != null) {
                 webView.loadUrl(restoredWebUrl);
             }
         } else if (initialTarget != null) {
             failedMirrorsInCycle.clear();
-            activeServerUrl = getConfiguredServerUrl();
+            activeServerUrl = resolveMatchingServerBase(initialTarget);
             if (webView != null) {
                 webView.loadUrl(initialTarget);
             }
@@ -571,6 +577,7 @@ public class MainActivity extends AppCompatActivity {
                     pendingFileCallback.onReceiveValue(null);
                     pendingFileCallback = null;
                 }
+                pendingChooserParams = null;
                 deleteFileQuietly(pendingCameraFile);
                 pendingCameraFile = null;
                 pendingCameraUri = null;
@@ -753,10 +760,28 @@ public class MainActivity extends AppCompatActivity {
             if (!"http".equals(scheme) && !"https".equals(scheme)) {
                 return null;
             }
+            if (parsed.getUserInfo() != null) {
+                return null;
+            }
             return isTrustedServerOrigin(parsed) ? parsed.toString() : null;
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    private String resolveMatchingServerBase(@Nullable String targetUrl) {
+        if (targetUrl != null) {
+            try {
+                Uri targetUri = Uri.parse(targetUrl);
+                for (String candidate : getAllServerUrls()) {
+                    if (isSameOrigin(targetUri, Uri.parse(candidate))) {
+                        return candidate;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return getConfiguredServerUrl();
     }
 
     private void maybeRequestNotificationPermission() {
@@ -864,6 +889,7 @@ public class MainActivity extends AppCompatActivity {
             pendingFileCallback.onReceiveValue(null);
             pendingFileCallback = null;
         }
+        pendingChooserParams = null;
         deleteFileQuietly(pendingCameraFile);
         pendingCameraFile = null;
         pendingCameraUri = null;
@@ -1032,6 +1058,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Nullable
     private Uri[] parseFileChooserResult(int resultCode, @NonNull Intent data) {
+        if (resultCode != Activity.RESULT_OK) {
+            return null;
+        }
         android.content.ClipData clipData = data.getClipData();
         if (clipData != null && clipData.getItemCount() > 0) {
             List<Uri> collected = new ArrayList<>();
@@ -1255,16 +1284,20 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Nullable
-    private String normalizeServerUrl(@Nullable String raw) {
+    static String normalizeServerUrl(@Nullable String raw) {
         if (raw == null) {
             return null;
         }
         String trimmed = raw.trim();
-        if (trimmed.isEmpty() || trimmed.contains(" ") || trimmed.contains("\t")
-                || trimmed.contains("\n") || trimmed.contains("\r") || trimmed.contains("\\")) {
+        if (trimmed.isEmpty() || SERVER_URL_FORBIDDEN_CHARS.matcher(trimmed).find()) {
             return null;
         }
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("https://")) {
+            trimmed = "https://" + trimmed.substring(8);
+        } else if (lower.startsWith("http://")) {
+            trimmed = "http://" + trimmed.substring(7);
+        } else {
             return null;
         }
         while (trimmed.endsWith("/") && trimmed.length() > 8) {
@@ -1513,6 +1546,23 @@ public class MainActivity extends AppCompatActivity {
         return cleaned;
     }
 
+    static File resolveUniqueFile(File dir, String fileName) {
+        File candidate = new File(dir, fileName);
+        if (!candidate.exists()) {
+            return candidate;
+        }
+        int dotIdx = fileName.lastIndexOf('.');
+        String base = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+        String ext = dotIdx > 0 ? fileName.substring(dotIdx) : "";
+        for (int idx = 1; idx <= 999; idx++) {
+            File next = new File(dir, base + " (" + idx + ")" + ext);
+            if (!next.exists()) {
+                return next;
+            }
+        }
+        return new File(dir, base + "_" + System.currentTimeMillis() + ext);
+    }
+
     private String stripDataUrlPrefix(String rawBase64) {
         String trimmed = rawBase64.trim();
         if (trimmed.startsWith("data:")) {
@@ -1605,14 +1655,15 @@ public class MainActivity extends AppCompatActivity {
                 if (!downloadsDir.exists() && !downloadsDir.mkdirs()) {
                     throw new IOException("Cannot create downloads directory");
                 }
-                legacyTarget = new File(downloadsDir, safeName);
+                legacyTarget = resolveUniqueFile(downloadsDir, safeName);
                 try (FileOutputStream fos = new FileOutputStream(legacyTarget)) {
                     streamBase64ToOutput(cleanBase64, fos);
                 }
             }
+            final String savedDisplayName = legacyTarget != null ? legacyTarget.getName() : safeName;
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    Toast.makeText(MainActivity.this, "Сохранено в Загрузки: " + safeName, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "Сохранено в Загрузки: " + savedDisplayName, Toast.LENGTH_SHORT).show();
                 }
             });
         } catch (Exception e) {
@@ -1779,7 +1830,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             String safeTarget = resolveTrustedTargetUrl(targetUrl);
-            int nid = (int) (System.currentTimeMillis() & 0x7fffffff);
+            int nid = NOTIFICATION_ID_SEQ.incrementAndGet() & 0x7fffffff;
             KrugFcmHelper.showMessageNotification(MainActivity.this, title, body, safeTarget, nid);
         }
 

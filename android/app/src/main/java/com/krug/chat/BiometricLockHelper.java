@@ -51,6 +51,20 @@ public final class BiometricLockHelper {
         return next;
     }
 
+    public void onColdStart(Context context, boolean hasSavedInstanceState) {
+        if (hasSavedInstanceState) {
+            return;
+        }
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!isEnabled(context) || !isAvailable(context)) {
+            return;
+        }
+        long lastBg = prefs.getLong(KEY_LAST_BACKGROUNDED_MS, 0L);
+        if (lastBg == 0L) {
+            prefs.edit().putBoolean(KEY_LOCKED, true).apply();
+        }
+    }
+
     public void onAppStopped(Context context) {
         if (isEnabled(context)) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

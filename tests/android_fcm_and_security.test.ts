@@ -13,17 +13,60 @@ function makeWhitespaceCtrlCheck(source: string): RegExp {
   return new RegExp(JSON.parse(m[1]) as string);
 }
 
+function extractJavaMethod(source: string, headerRegex: RegExp): string {
+  const m = source.match(headerRegex);
+  assert.ok(m, `Method matching ${headerRegex} not found`);
+  const brace = source.indexOf('{', m.index!);
+  let depth = 0;
+  for (let i = brace; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}') {
+      depth--;
+      if (depth === 0) return source.slice(brace + 1, i);
+    }
+  }
+  throw new Error('Unbalanced Java method');
+}
+
+function compileFcmHelpers(src: string) {
+  const badRe = makeWhitespaceCtrlCheck(src);
+  const validBody = extractJavaMethod(src, /static\s+boolean\s+isValidFcmToken\s*\(/)
+    .replace(/String\s+clean\s*=/g, 'const clean =')
+    .replace(/clean\.isEmpty\(\)/g, 'clean.length === 0')
+    .replace(/clean\.length\(\)/g, 'clean.length')
+    .replace(/MAX_FCM_TOKEN_LEN/g, '4096')
+    .replace(/WHITESPACE_OR_CTRL\.matcher\(clean\)\.find\(\)/g, 'badRe.test(clean)');
+  const isValidFcmToken = new Function('token', 'badRe', validBody) as (t: string | null, re: RegExp) => boolean;
+
+  const textBody = extractJavaMethod(src, /static\s+String\s+sanitizeNotificationText\s*\(/)
+    .replace(/String\s+cleaned\s*=/g, 'const cleaned =')
+    .replace(/raw\.replaceAll\(("(?:\\.|[^"\\])*"),\s*("(?:\\.|[^"\\])*")\)/g, (_, p, r) => `raw.replace(new RegExp(${JSON.stringify(JSON.parse(p))}, "g"), ${JSON.stringify(JSON.parse(r))})`)
+    .replace(/cleaned\.isEmpty\(\)/g, 'cleaned.length === 0')
+    .replace(/cleaned\.length\(\)/g, 'cleaned.length')
+    .replace(/cleaned\.substring\(/g, 'cleaned.slice(');
+  const sanitizeText = new Function('raw', 'maxLen', 'fallback', textBody) as (r: string | null, m: number, f: string) => string;
+
+  const targetBody = extractJavaMethod(src, /static\s+String\s+sanitizeNotificationTargetUrl\s*\(/)
+    .replace(/String\s+trimmed\s*=/g, 'const trimmed =')
+    .replace(/trimmed\.isEmpty\(\)/g, 'trimmed.length === 0')
+    .replace(/trimmed\.length\(\)/g, 'trimmed.length')
+    .replace(/trimmed\.contains\(([^)]+)\)/g, 'trimmed.includes($1)')
+    .replace(/trimmed\.startsWith\(([^)]+)\)/g, 'trimmed.startsWith($1)')
+    .replace(/MAX_TARGET_URL_LEN/g, '2048')
+    .replace(/WHITESPACE_OR_CTRL\.matcher\(trimmed\)\.find\(\)/g, 'badRe.test(trimmed)');
+  const sanitizeTarget = new Function('raw', 'badRe', targetBody) as (r: string | null, re: RegExp) => string | null;
+
+  return {
+    isValidFcmToken: (t: string | null) => isValidFcmToken(t, badRe),
+    sanitizeText,
+    sanitizeTarget: (r: string | null) => sanitizeTarget(r, badRe),
+  };
+}
+
 describe('Android FCM, Security, URL/Header Validation & Biometrics Regression Tests', () => {
   it('KrugFcmHelper validates tokens strictly (including newlines/control chars) and caps payload fields', () => {
     const src = readAndroid('android/app/src/main/java/com/krug/chat/KrugFcmHelper.java');
-    const badRe = makeWhitespaceCtrlCheck(src);
-
-    const isValidFcmToken = (token: string | null): boolean => {
-      if (token == null) return false;
-      const clean = token.trim();
-      if (clean.length === 0 || clean.length > 4096) return false;
-      return !badRe.test(clean);
-    };
+    const { isValidFcmToken, sanitizeText } = compileFcmHelpers(src);
 
     assert.equal(isValidFcmToken(null), false);
     assert.equal(isValidFcmToken(''), false);
@@ -41,13 +84,6 @@ describe('Android FCM, Security, URL/Header Validation & Biometrics Regression T
     assert.match(src, /catch \(SecurityException ignored\)/);
     assert.doesNotMatch(src, /clean\.matches\("\.\*\\\\s\.\*"\)/);
 
-    const sanitizeText = (raw: string | null, maxLen: number, fallback: string): string => {
-      if (raw == null) return fallback;
-      const cleaned = raw.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
-      if (cleaned.length === 0) return fallback;
-      return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
-    };
-
     assert.equal(sanitizeText(null, 120, 'Круг'), 'Круг');
     assert.equal(sanitizeText('  \r\n\t  ', 120, 'Круг'), 'Круг');
     assert.equal(sanitizeText('Привет\nмир\u0000!', 120, 'Круг'), 'Привет мир !');
@@ -57,22 +93,7 @@ describe('Android FCM, Security, URL/Header Validation & Biometrics Regression T
 
   it('KrugFcmHelper sanitizes notification targetUrl against scheme-relative, backslash, control-char, and oversized payloads', () => {
     const src = readAndroid('android/app/src/main/java/com/krug/chat/KrugFcmHelper.java');
-    const badRe = makeWhitespaceCtrlCheck(src);
-
-    const sanitizeTarget = (raw: string | null): string | null => {
-      if (raw == null) return null;
-      const trimmed = raw.trim();
-      if (
-        trimmed.length === 0 ||
-        trimmed.length > 2048 ||
-        trimmed.includes('\\') ||
-        trimmed.startsWith('//') ||
-        badRe.test(trimmed)
-      ) {
-        return null;
-      }
-      return trimmed;
-    };
+    const { sanitizeTarget } = compileFcmHelpers(src);
 
     assert.equal(sanitizeTarget(null), null);
     assert.equal(sanitizeTarget(''), null);
@@ -84,54 +105,68 @@ describe('Android FCM, Security, URL/Header Validation & Biometrics Regression T
     assert.equal(sanitizeTarget('https://krug.example/chats/42'), 'https://krug.example/chats/42');
   });
 
-  it('DraftSyncWorker rejects header-injectable tokens, invalid chat IDs, and query/fragment server URLs', () => {
+  it('DraftSyncWorker rejects header-injectable tokens, invalid chat IDs, and query/fragment/trailing-? server URLs', () => {
     const src = readAndroid('android/app/src/main/java/com/krug/chat/DraftSyncWorker.java');
     const badRe = makeWhitespaceCtrlCheck(src);
-    const idRe = /^[1-9][0-9]{0,18}$/;
+    const idPatternMatch = src.match(/POSITIVE_ID_PATTERN\s*=\s*Pattern\.compile\(("(?:\\.|[^"\\])*")\);/);
+    assert.ok(idPatternMatch);
+    const idRe = new RegExp(JSON.parse(idPatternMatch[1]) as string);
 
-    const isValidAuthToken = (token: string | null): boolean => {
-      if (token == null) return false;
-      const clean = token.trim();
-      return clean.length > 0 && !badRe.test(clean);
-    };
+    const authBody = extractJavaMethod(src, /static\s+boolean\s+isValidAuthToken\s*\(/)
+      .replace(/String\s+clean\s*=/g, 'const clean =')
+      .replace(/clean\.isEmpty\(\)/g, '(clean.length === 0)')
+      .replace(/WHITESPACE_OR_CTRL\.matcher\(clean\)\.find\(\)/g, 'badRe.test(clean)');
+    const isValidAuthToken = new Function('token', 'badRe', authBody) as (t: string | null, re: RegExp) => boolean;
 
-    const isValidPositiveChatId = (key: string | null): boolean => {
-      if (key == null || !idRe.test(key)) return false;
-      try {
-        const val = BigInt(key);
-        return val > 0n && val <= 9223372036854775807n;
-      } catch {
-        return false;
-      }
-    };
+    const idBody = extractJavaMethod(src, /static\s+boolean\s+isValidPositiveChatId\s*\(/)
+      .replace(/POSITIVE_ID_PATTERN\.matcher\(chatIdKey\)\.matches\(\)/g, 'idRe.test(chatIdKey)')
+      .replace(/Long\.parseLong\(chatIdKey\)\s*>\s*0L/g, '(BigInt(chatIdKey) > 0n && BigInt(chatIdKey) <= 9223372036854775807n)')
+      .replace(/catch\s*\(NumberFormatException\s+e\)/g, 'catch (e)');
+    const isValidPositiveChatId = new Function('chatIdKey', 'idRe', idBody) as (k: string | null, re: RegExp) => boolean;
 
-    assert.equal(isValidAuthToken('abc\r\nX-Evil: 1'), false);
-    assert.equal(isValidAuthToken('abc def'), false);
-    assert.equal(isValidAuthToken(''), false);
-    assert.equal(isValidAuthToken('jwt.header.sig'), true);
+    const normBody = extractJavaMethod(src, /static\s+String\s+normalizeValidServerUrl\s*\(/)
+      .replace(/String\s+(\w+)\s*=/g, 'let $1 =')
+      .replace(/URI\s+uri\s*=\s*URI\.create\(trimmed\);/, 'const u = new URL(trimmed); const uri = { getScheme: () => u.protocol.replace(/:$/, ""), getHost: () => u.hostname, getUserInfo: () => (u.username || u.password || trimmed.includes("@")) ? "u" : null, getQuery: () => u.search ? u.search.slice(1) : null, getFragment: () => u.hash ? u.hash.slice(1) : null };')
+      .replace(/WHITESPACE_OR_CTRL\.matcher\(trimmed\)\.find\(\)/g, 'badRe.test(trimmed)')
+      .replace(/trimmed\.contains\(([^)]+)\)/g, 'trimmed.includes($1)')
+      .replace(/trimmed\.isEmpty\(\)/g, '(trimmed.length === 0)')
+      .replace(/host\.isEmpty\(\)/g, '(host.length === 0)')
+      .replace(/\.length\(\)/g, '.length')
+      .replace(/\.substring\(/g, '.slice(')
+      .replace(/"(http|https)"\.equalsIgnoreCase\(scheme\)/g, '(scheme.toLowerCase() === "$1")')
+      .replace(/catch\s*\(Exception\s+e\)/g, 'catch (e)');
+    const normServer = new Function('raw', 'badRe', normBody) as (r: string | null, re: RegExp) => string;
 
-    assert.equal(isValidPositiveChatId('0'), false);
-    assert.equal(isValidPositiveChatId('-1'), false);
-    assert.equal(isValidPositiveChatId('abc'), false);
-    assert.equal(isValidPositiveChatId('9223372036854775808'), false);
-    assert.equal(isValidPositiveChatId('42'), true);
-    assert.equal(isValidPositiveChatId('9223372036854775807'), true);
+    assert.equal(isValidAuthToken('abc\r\nX-Evil: 1', badRe), false);
+    assert.equal(isValidAuthToken('abc def', badRe), false);
+    assert.equal(isValidAuthToken('', badRe), false);
+    assert.equal(isValidAuthToken('jwt.header.sig', badRe), true);
 
-    assert.match(src, /uri\.getQuery\(\)\s*!=\s*null/);
-    assert.match(src, /uri\.getFragment\(\)\s*!=\s*null/);
+    assert.equal(isValidPositiveChatId('0', idRe), false);
+    assert.equal(isValidPositiveChatId('-1', idRe), false);
+    assert.equal(isValidPositiveChatId('abc', idRe), false);
+    assert.equal(isValidPositiveChatId('9223372036854775808', idRe), false);
+    assert.equal(isValidPositiveChatId('42', idRe), true);
+    assert.equal(isValidPositiveChatId('9223372036854775807', idRe), true);
+
+    assert.equal(normServer('https://krug.example///', badRe), 'https://krug.example');
+    assert.equal(normServer('https://krug.example?', badRe), '');
+    assert.equal(normServer('https://krug.example#a', badRe), '');
+    assert.equal(normServer('https://u:p@krug.example', badRe), '');
+    assert.equal(normServer('ftp://krug.example', badRe), '');
+
     assert.match(src, /conn\.setUseCaches\(false\);/);
     assert.match(src, /conn\.setFixedLengthStreamingMode\(payload\.length\);/);
     assert.match(src, /catch \(Exception corrupted\)\s*\{\s*map = new JSONObject\(\);/);
   });
 
-  it('MainActivity enforces download userInfo check, server URL hygiene, FCM cleanup, and WebViewClient detach', () => {
+  it('MainActivity enforces download userInfo check, target userInfo check, server URL hygiene, FCM cleanup, and WebViewClient detach', () => {
     const src = readAndroid('android/app/src/main/java/com/krug/chat/MainActivity.java');
     assert.match(src, /downloadUri\.getUserInfo\(\)\s*==\s*null\s*&&\s*isTrustedServerOrigin\(downloadUri\)/);
+    assert.match(src, /parsed\.getUserInfo\(\)\s*!=\s*null/);
     assert.match(src, /DraftSyncWorker\.isValidAuthToken\(authToken\)/);
     assert.match(src, /KrugFcmHelper\.sanitizeNotificationTargetUrl\(rawTarget\)/);
     assert.match(src, /webView\.setWebViewClient\(null\);/);
-    assert.match(src, /parsed\.getQuery\(\)\s*!=\s*null/);
-    assert.match(src, /parsed\.getFragment\(\)\s*!=\s*null/);
     assert.match(src, /KrugFcmHelper\.clearFcmToken\(this\);/);
     assert.match(src, /!DraftSyncWorker\.isValidAuthToken\(clean\)/);
   });

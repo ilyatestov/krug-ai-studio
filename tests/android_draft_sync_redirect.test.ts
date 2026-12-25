@@ -55,6 +55,90 @@ function simulateDoWork(
   };
 }
 
+function extractMethodBody(source: string, signatureRegex: RegExp): string {
+  const m = source.match(signatureRegex);
+  assert.ok(m, `Method matching ${signatureRegex} not found`);
+  const startBrace = source.indexOf('{', m.index!);
+  let depth = 0;
+  for (let i = startBrace; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return source.slice(startBrace + 1, i);
+      }
+    }
+  }
+  throw new Error('Unbalanced braces in Java method');
+}
+
+function createMockPrefs(initial: Record<string, string>) {
+  const store = new Map<string, string>(Object.entries(initial));
+  const editor = {
+    putString(k: string, v: string) {
+      store.set(k, v);
+      return editor;
+    },
+    remove(k: string) {
+      store.delete(k);
+      return editor;
+    },
+    apply() {},
+  };
+  return {
+    store,
+    getString(k: string, def = '') {
+      return store.has(k) ? store.get(k)! : def;
+    },
+    edit() {
+      return editor;
+    },
+  };
+}
+
+function compileMergeQueueRemovalsFromJava(source: string) {
+  const body = extractMethodBody(source, /private\s+static\s+void\s+mergeQueueRemovals\s*\(/);
+  const jsBody = body
+    .replace(/synchronized\s*\(QUEUE_LOCK\)\s*/g, '')
+    .replace(/JSONObject\s+(\w+)\s*=\s*new\s+JSONObject\(([^;]+)\);/g, 'let $1 = JSON.parse($2);')
+    .replace(/boolean\s+changed\s*=\s*false;/g, 'let changed = false;')
+    .replace(/String\s+(\w+)\s*=/g, 'let $1 =')
+    .replace(/JSONObject\s+(\w+)\s*=/g, 'let $1 =')
+    .replace(/for\s*\(String\s+(\w+)\s*:\s*(\w+)\)/g, 'for (const $1 of $2)')
+    .replace(/for\s*\(Map\.Entry<String,\s*String>\s+(\w+)\s*:\s*removedSnapshots\.entrySet\(\)\)\s*\{/g, 'for (const [$1_k, $1_v] of removedSnapshots.entries()) { const $1 = { getKey: () => $1_k, getValue: () => $1_v };')
+    .replace(/currentEntry\.toString\(\)/g, 'JSON_currentEntry')
+    .replace(/latestMap\.toString\(\)/g, 'JSON.stringify(latestMap)')
+    .replace(/(\w+)\.isEmpty\(\)/g, '(($1.size ?? $1.length) === 0)')
+    .replace(/(\w+)\.equals\(([^)]+)\)/g, '($1 === $2)')
+    .replace(/JSON_currentEntry/g, 'JSON.stringify(currentEntry)')
+    .replace(/latestMap\.has\(([^)]+)\)/g, 'Object.prototype.hasOwnProperty.call(latestMap, $1)')
+    .replace(/latestMap\.optJSONObject\(([^)]+)\)/g, '(typeof latestMap[$1] === "object" && latestMap[$1] !== null ? latestMap[$1] : null)')
+    .replace(/latestMap\.remove\(([^)]+)\)/g, 'delete latestMap[$1]')
+    .replace(/catch\s*\(Exception\s+ignored\)\s*\{\s*\}/g, 'catch (err) { throw err; }');
+  return new Function(
+    'prefs',
+    'serverUrl',
+    'removedSnapshots',
+    'invalidKeys',
+    'KEY_SYNC_SERVER_URL',
+    'KEY_SYNC_TOKEN_ENC',
+    'KEY_QUEUE_JSON',
+    'normalizeValidServerUrl',
+    'isValidPositiveChatId',
+    jsBody
+  ) as (
+    prefs: ReturnType<typeof createMockPrefs>,
+    serverUrl: string,
+    removedSnapshots: Map<string, string>,
+    invalidKeys: Set<string>,
+    uKey: string,
+    tKey: string,
+    qKey: string,
+    norm: (u: string) => string,
+    validId: (id: string) => boolean
+  ) => void;
+}
+
 describe('Android DraftSyncWorker redirect and HTTP status handling', () => {
   it('disables redirect following, never forwards Authorization to Location targets, and uses bounded exponential backoff', () => {
     const src = loadDraftWorkerSource();
@@ -65,9 +149,9 @@ describe('Android DraftSyncWorker redirect and HTTP status handling', () => {
     assert.match(src, /private static final Object QUEUE_LOCK = new Object\(\);/);
     assert.match(src, /if \(isStopped\(\)\)/);
     assert.match(src, /getRunAttemptCount\(\)\s*>=\s*MAX_RETRY_ATTEMPTS/);
+    assert.match(src, /closeQuietly\(conn\)/);
     assert.match(src, /clearStoredCredentialsAndQueue\(prefs\)/);
     assert.match(src, /serverUrl\.equals\(latestUrl\)\s*&&\s*encSnapshot\.equals\(latestEnc\)/);
-    assert.match(src, /sentJson\.equals\(currentEntry\.toString\(\)\)/);
 
     const doWorkIdx = src.indexOf('public Result doWork()');
     const mergeIdx = src.indexOf('mergeQueueRemovals(prefs, serverUrl, removedSnapshots, invalidKeys);', doWorkIdx);
@@ -76,32 +160,67 @@ describe('Android DraftSyncWorker redirect and HTTP status handling', () => {
       'doWork must merge completed draft removals before returning retry or bounded failure');
   });
 
-  it('preserves concurrent draft edits, new drafts, and logout/re-login state while sync is in flight', () => {
+  it('executes Java mergeQueueRemovals to preserve concurrent edits, keep new drafts, drop invalid keys, and abort on server switch', () => {
     const src = loadDraftWorkerSource();
     const lockCount = (src.match(/synchronized\s*\(QUEUE_LOCK\)/g) || []).length;
     assert.ok(lockCount >= 5, `Expected QUEUE_LOCK across credentials, enqueue, read, 401 clear, and merge (got ${lockCount})`);
 
-    // Simulate snapshot merge: chat 10 edited in flight, chat 11 newly added in flight, chat 12 unchanged & synced
-    const latest = new Map<string, string>([
-      ['10', '{"text":"new"}'],
-      ['11', '{"text":"added"}'],
-      ['12', '{"text":"synced"}'],
-      ['13', '{"text":"redirected"}'],
+    const mergeFn = compileMergeQueueRemovalsFromJava(src);
+    const prefs = createMockPrefs({
+      sync_server_url: 'https://krug.example',
+      sync_token_enc: 'enc_tok_1',
+      queue_json: JSON.stringify({
+        '10': { text: 'new' },
+        '11': { text: 'added' },
+        '12': { text: 'synced' },
+        '13': { text: 'redirected' },
+        '0': { text: 'bad-id' },
+      }),
+    });
+
+    const removed = new Map<string, string>([
+      ['10', JSON.stringify({ text: 'old' })],
+      ['12', JSON.stringify({ text: 'synced' })],
     ]);
-    const removedSnapshots = new Map<string, string>([
-      ['10', '{"text":"old"}'],
-      ['12', '{"text":"synced"}'],
-    ]);
-    for (const [chatIdKey, sentJson] of removedSnapshots.entries()) {
-      if (latest.get(chatIdKey) === sentJson) {
-        latest.delete(chatIdKey);
-      }
-    }
-    assert.deepEqual(Array.from(latest.entries()), [
-      ['10', '{"text":"new"}'],
-      ['11', '{"text":"added"}'],
-      ['13', '{"text":"redirected"}'],
-    ]);
+    mergeFn(
+      prefs,
+      'https://krug.example',
+      removed,
+      new Set(['0']),
+      'sync_server_url',
+      'sync_token_enc',
+      'queue_json',
+      (u) => u,
+      (id) => /^[1-9][0-9]{0,18}$/.test(id)
+    );
+
+    const after = JSON.parse(prefs.getString('queue_json'));
+    assert.deepEqual(after, {
+      '10': { text: 'new' },
+      '11': { text: 'added' },
+      '13': { text: 'redirected' },
+    });
+
+    // Switching server mid-flight must prevent mergeQueueRemovals from touching the new server queue
+    const switchedPrefs = createMockPrefs({
+      sync_server_url: 'https://other.example',
+      sync_token_enc: 'enc_tok_2',
+      queue_json: JSON.stringify({ '12': { text: 'synced' } }),
+    });
+    mergeFn(
+      switchedPrefs,
+      'https://krug.example',
+      new Map([['12', JSON.stringify({ text: 'synced' })]]),
+      new Set(),
+      'sync_server_url',
+      'sync_token_enc',
+      'queue_json',
+      (u) => u,
+      (id) => /^[1-9][0-9]{0,18}$/.test(id)
+    );
+    assert.deepEqual(JSON.parse(switchedPrefs.getString('queue_json')), {
+      '12': { text: 'synced' },
+    });
   });
 
   it('keeps drafts in queue and schedules retry on HTTP 301, 302, 307, and 308 redirects', () => {

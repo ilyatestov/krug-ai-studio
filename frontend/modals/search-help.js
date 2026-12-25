@@ -362,7 +362,7 @@ export function handleGlobalShortcut(e, ctx) {
     if (picked?.chat?.id) { e.preventDefault(); void chatController.selectChat(picked.chat.id); }
   } else if (e.altKey && !inField && state.currentUser) {
     if (key === 'w' && dom.workspaceManageBtn) { e.preventDefault(); dom.workspaceManageBtn.click(); }
-    else if (key === 'm' && state.currentChatId && dom.mediaBtn) { e.preventDefault(); dom.mediaBtn.click(); }
+    else if (key === 'm' && state.currentChatId && dom.sharedMediaBtn) { e.preventDefault(); dom.sharedMediaBtn.click(); }
     else if (key === 't' && state.currentChatId && dom.tasksBtn) { e.preventDefault(); dom.tasksBtn.click(); }
   } else if (e.key === '/' && !inField && state.currentChatId) {
     e.preventDefault();

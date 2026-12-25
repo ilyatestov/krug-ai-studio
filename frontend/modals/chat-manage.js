@@ -4,6 +4,8 @@ import { openE2eeModal } from './e2ee-modals.js';
 import { openAiToolsModal } from './ai-modals.js';
 import { applyAvatarElement, createAvatarElement } from './avatars.js';
 
+let isOpeningNewChatModal = false;
+
 export function openNewChatModal({
   currentUser,
   api,
@@ -11,12 +13,16 @@ export function openNewChatModal({
   closeModal,
   onCreated,
 }) {
+  if (isOpeningNewChatModal) return;
+  isOpeningNewChatModal = true;
   (async () => {
     let dirUsers = [];
     try {
       const dir = await api('/users');
       dirUsers = (dir.users || []).filter((u) => currentUser && u.id !== currentUser.id);
-    } catch {}
+    } catch {} finally {
+      isOpeningNewChatModal = false;
+    }
     openModal('Новый чат', (body) => {
       const stack = document.createElement('div');
       stack.className = 'stack';
@@ -164,6 +170,7 @@ export async function openMembersModal({
             try {
               await api(`/chats/${currentChatId}/members/${m.user_id}`, { method: 'DELETE' });
               closeModal();
+              showToast('Участник удален');
               onChanged();
               return true;
             } catch (err) {
@@ -202,6 +209,7 @@ export async function openMembersModal({
               body: JSON.stringify({ user_id: Number(sel.value) }),
             });
             closeModal();
+            showToast('Участник добавлен');
             onChanged();
           } catch (err) {
             showToast(err?.message || 'Не удалось добавить участника');

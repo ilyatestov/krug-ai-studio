@@ -121,6 +121,7 @@ export function createFeedController({
   const {
     renderMessageWindow,
     renderEmptyState,
+    renderLoadingState,
     ensureOlderButton,
     ensureNewerButton,
     createDayDivider,
@@ -162,6 +163,7 @@ export function createFeedController({
   }
 
   async function loadMessages(chatId) {
+    if (dom.messagesEl) dom.messagesEl.setAttribute('aria-busy', 'true');
     try {
       state.isSearchView = false;
       const descRows = await api(`/chats/${chatId}/messages?order=desc&limit=50`);
@@ -202,6 +204,7 @@ export function createFeedController({
         if (lastId) markRead([lastId]);
       }
     } catch (err) {
+      if (chatId !== state.currentChatId) return;
       dom.messagesEl.innerHTML = '';
       const wrap = document.createElement('div');
       wrap.className = 'messages-empty';
@@ -221,6 +224,8 @@ export function createFeedController({
       });
       wrap.append(title, sub, retryBtn);
       dom.messagesEl.appendChild(wrap);
+    } finally {
+      if (chatId === state.currentChatId && dom.messagesEl) dom.messagesEl.setAttribute('aria-busy', 'false');
     }
   }
 
@@ -479,6 +484,7 @@ export function createFeedController({
     loadMessages,
     syncChatDelta,
     renderEmptyState,
+    renderLoadingState,
     renderMessageWindow,
     appendMessage,
     jumpToChatMessage,

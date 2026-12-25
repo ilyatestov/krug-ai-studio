@@ -506,7 +506,7 @@ export function createComposerController({
       dom.voiceBtn.classList.toggle('recording', rec);
       dom.voiceBtn.setAttribute('aria-pressed', String(rec));
       dom.voiceBtn.setAttribute('aria-label', rec ? 'Остановить запись голосового' : 'Записать голосовое сообщение');
-      setButtonIcon(dom.voiceBtn, rec ? 'stop' : 'mic', '', 18);
+      setButtonIcon(dom.voiceBtn, rec ? 'stop' : 'mic', rec ? 'Стоп' : 'Голос', 18, 'composer-btn-label');
     };
     const voiceRecorder = createVoiceRecorder({
       onTick: (sec) => { if (dom.voiceRecordTimer) dom.voiceRecordTimer.textContent = formatVoiceDuration(sec); sendTypingSignal('recording_voice'); },

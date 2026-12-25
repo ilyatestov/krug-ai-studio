@@ -349,6 +349,7 @@ export async function openProfileModal({
               privacy_show_email: showEmailChk.checked ? 1 : 0,
             });
           }
+          if (typeof onProfileUpdated === 'function') onProfileUpdated();
           showToast('Настройки сохранены');
           closeModal();
         } catch (err) {

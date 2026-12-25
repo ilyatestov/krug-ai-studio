@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 function loadMainActivitySource(): string {
@@ -89,9 +90,73 @@ describe('Android MainActivity security and lifecycle hardening', () => {
     assert.ok(sanitizedLong.endsWith('.docx'));
   });
 
-  it('hardens biometric clock handling, WebView alpha recovery, graceful file executor shutdown, and notification notify()', () => {
+  it('executes Java normalizeServerUrl and resolveUniqueFile edge cases', () => {
+    const mainSrc = loadMainActivitySource();
+    const forbiddenReMatch = mainSrc.match(/SERVER_URL_FORBIDDEN_CHARS\s*=\s*Pattern\.compile\(("(?:\\.|[^"\\])*")\);/);
+    assert.ok(forbiddenReMatch);
+    const forbiddenPattern = new RegExp(JSON.parse(forbiddenReMatch[1]) as string);
+
+    const methodMatch = mainSrc.match(/static\s+String\s+normalizeServerUrl\s*\([^)]*\)\s*\{([\s\S]*?)\n    \}/);
+    assert.ok(methodMatch);
+    const jsNorm = methodMatch[1]
+      .replace(/String\s+(\w+)\s*=/g, 'let $1 =')
+      .replace(/Uri\s+parsed\s*=\s*Uri\.parse\(trimmed\);/, 'const u = new URL(trimmed); const parsed = { getHost: () => u.hostname, getUserInfo: () => (u.username || u.password || trimmed.includes("@")) ? "u" : null, getQuery: () => u.search ? u.search.slice(1) : null, getFragment: () => u.hash ? u.hash.slice(1) : null };')
+      .replace(/SERVER_URL_FORBIDDEN_CHARS\.matcher\(trimmed\)\.find\(\)/g, 'forbiddenPattern.test(trimmed)')
+      .replace(/trimmed\.toLowerCase\(Locale\.ROOT\)/g, 'trimmed.toLowerCase()')
+      .replace(/trimmed\.isEmpty\(\)/g, 'trimmed.length === 0')
+      .replace(/host\.trim\(\)\.isEmpty\(\)/g, 'host.trim().length === 0')
+      .replace(/\.length\(\)/g, '.length')
+      .replace(/\.substring\(/g, '.slice(')
+      .replace(/catch\s*\(Exception\s+e\)/g, 'catch (e)');
+
+    const normFn = new Function('raw', 'forbiddenPattern', jsNorm) as (raw: string | null, re: RegExp) => string | null;
+    const norm = (raw: string | null) => normFn(raw, forbiddenPattern);
+
+    assert.equal(norm(null), null);
+    assert.equal(norm('HTTPS://Krug.Example///'), 'https://Krug.Example');
+    assert.equal(norm('http://localhost:8080/'), 'http://localhost:8080');
+    assert.equal(norm('https://krug.example?'), null);
+    assert.equal(norm('https://krug.example#frag'), null);
+    assert.equal(norm('https://krug.example\u0000/bad'), null);
+    assert.equal(norm('https://user@krug.example'), null);
+    assert.equal(norm('ftp://krug.example'), null);
+
+    // Execute resolveUniqueFile against real temp directory
+    const uniqueMatch = mainSrc.match(/static\s+File\s+resolveUniqueFile\s*\([^)]*\)\s*\{([\s\S]*?)\n    \}/);
+    assert.ok(uniqueMatch);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'krug-unique-'));
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'report.pdf'), '1');
+      fs.writeFileSync(path.join(tmpDir, 'report (1).pdf'), '2');
+
+      class MockFile {
+        dir: string;
+        name: string;
+        constructor(d: string, n: string) { this.dir = d; this.name = n; }
+        exists() { return fs.existsSync(path.join(this.dir, this.name)); }
+      }
+      const jsUnique = uniqueMatch[1]
+        .replace(/File\s+(\w+)\s*=/g, 'let $1 =')
+        .replace(/int\s+(\w+)\s*=/g, 'let $1 =')
+        .replace(/String\s+(\w+)\s*=/g, 'let $1 =')
+        .replace(/new\s+File\(/g, 'new MockFile(')
+        .replace(/for\s*\(let\s+idx\s*=/g, 'for (let idx =')
+        .replace(/\.lastIndexOf\(/g, '.lastIndexOf(')
+        .replace(/\.substring\(/g, '.slice(')
+        .replace(/System\.currentTimeMillis\(\)/g, 'Date.now()');
+      const resolveFn = new Function('dir', 'fileName', 'MockFile', jsUnique) as (d: string, f: string, MF: typeof MockFile) => MockFile;
+      const picked = resolveFn(tmpDir, 'report.pdf', MockFile);
+      assert.equal(picked.name, 'report (2).pdf');
+      assert.equal(resolveFn(tmpDir, 'fresh.txt', MockFile).name, 'fresh.txt');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hardens biometric clock handling, cold-start lock enforcement, WebView alpha recovery, graceful file executor shutdown, and notification notify()', () => {
     const mainSrc = loadMainActivitySource();
     assert.match(mainSrc, /else if \(webView != null && webView\.getAlpha\(\) < 1f\)\s*\{\s*webView\.setAlpha\(1f\);/);
+    assert.match(mainSrc, /biometricLockHelper\.onColdStart\(this,\s*savedInstanceState\s*!=\s*null\)/);
     assert.match(mainSrc, /fileIoExecutor\.shutdown\(\);/);
     assert.doesNotMatch(mainSrc, /fileIoExecutor\.shutdownNow\(\);/);
     assert.match(mainSrc, /fileIoExecutor\.isShutdown\(\)/);
@@ -100,7 +165,61 @@ describe('Android MainActivity security and lifecycle hardening', () => {
       path.resolve('android/app/src/main/java/com/krug/chat/BiometricLockHelper.java'),
       'utf8'
     );
-    assert.match(bioSrc, /now < lastBg \|\| \(now - lastBg\) >= LOCK_GRACE_PERIOD_MS/);
+    const shouldPromptBody = bioSrc.match(/public\s+boolean\s+shouldPromptOnStart\s*\(Context\s+context\)\s*\{([\s\S]*?)\n    \}/)?.[1];
+    const coldStartBody = bioSrc.match(/public\s+void\s+onColdStart\s*\(Context\s+context,\s*boolean\s+hasSavedInstanceState\)\s*\{([\s\S]*?)\n    \}/)?.[1];
+    assert.ok(shouldPromptBody && coldStartBody);
+
+    const prefsMap = new Map<string, unknown>([['biometric_lock_enabled', true], ['biometric_locked', false], ['biometric_last_bg_ms', 0]]);
+    let nowMs = 1_000_000;
+    let enabledFlag = true;
+    let availableFlag = true;
+    const mockPrefs = {
+      getBoolean: (k: string, d: boolean) => (prefsMap.has(k) ? Boolean(prefsMap.get(k)) : d),
+      getLong: (k: string, d: number) => (prefsMap.has(k) ? Number(prefsMap.get(k)) : d),
+      edit: () => {
+        const api = {
+          putBoolean: (k: string, v: boolean) => { prefsMap.set(k, v); return api; },
+          putLong: (k: string, v: number) => { prefsMap.set(k, v); return api; },
+          apply: () => {},
+        };
+        return api;
+      },
+    };
+    const mockCtx = { getSharedPreferences: () => mockPrefs };
+    const compileBio = (body: string, args: string[]) => new Function(
+      ...args,
+      'Context', 'PREFS_NAME', 'KEY_LOCKED', 'KEY_LAST_BACKGROUNDED_MS', 'LOCK_GRACE_PERIOD_MS', 'isEnabled', 'isAvailable', 'System',
+      body
+        .replace(/SharedPreferences\s+\w+\s*=\s*/g, 'const prefs = ')
+        .replace(/long\s+/g, 'const ')
+        .replace(/15_000L|0L/g, (m) => m.replace('_', '').replace('L', ''))
+    );
+
+    const runColdStart = compileBio(coldStartBody, ['context', 'hasSavedInstanceState']);
+    const runShouldPrompt = compileBio(shouldPromptBody, ['context']);
+    const callCold = (saved: boolean) => runColdStart(mockCtx, saved, { MODE_PRIVATE: 0 }, 'krug_prefs', 'biometric_locked', 'biometric_last_bg_ms', 15000, () => enabledFlag, () => availableFlag, { currentTimeMillis: () => nowMs });
+    const callPrompt = () => runShouldPrompt(mockCtx, { MODE_PRIVATE: 0 }, 'krug_prefs', 'biometric_locked', 'biometric_last_bg_ms', 15000, () => enabledFlag, () => availableFlag, { currentTimeMillis: () => nowMs });
+
+    // Cold launch after crash/force-stop when lastBg == 0 must lock
+    callCold(false);
+    assert.equal(callPrompt(), true);
+
+    // Within 15s grace period must NOT lock
+    prefsMap.set('biometric_locked', false);
+    prefsMap.set('biometric_last_bg_ms', 995_000);
+    nowMs = 1_000_000;
+    assert.equal(callPrompt(), false);
+
+    // Clock rolled back while backgrounded (now < lastBg) MUST lock
+    prefsMap.set('biometric_locked', false);
+    prefsMap.set('biometric_last_bg_ms', 1_500_000);
+    nowMs = 1_000_000;
+    assert.equal(callPrompt(), true);
+
+    // Disabling biometrics in system settings resets lock state and avoids blank screen
+    availableFlag = false;
+    assert.equal(callPrompt(), false);
+    assert.equal(prefsMap.get('biometric_locked'), false);
 
     const fcmSrc = fs.readFileSync(
       path.resolve('android/app/src/main/java/com/krug/chat/KrugFcmHelper.java'),

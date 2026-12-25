@@ -44,6 +44,7 @@ export async function openSharedMediaModal({
       const renderTab = () => {
         for (const [key, b] of tabBtns.entries()) {
           b.classList.toggle('secondary', key !== activeTab);
+          b.setAttribute('aria-selected', key === activeTab ? 'true' : 'false');
         }
         contentBox.innerHTML = '';
         const list = allItems.filter((item) => item.kind === activeTab);
@@ -74,6 +75,12 @@ export async function openSharedMediaModal({
             const img = document.createElement('img');
             img.alt = item.file.filename || '';
             img.referrerPolicy = 'no-referrer';
+            const showTileFallback = () => {
+              img.style.display = 'none';
+              tile.textContent = 'Нет фото';
+              tile.classList.add('muted-text');
+            };
+            img.addEventListener('error', showTileFallback);
             const cached = thumbUrlCache.get(item.file.id);
             if (cached) {
               img.src = cached;
@@ -84,7 +91,7 @@ export async function openSharedMediaModal({
                   thumbUrlCache.set(item.file.id, url);
                   img.src = url;
                 })
-                .catch(() => {});
+                .catch(showTileFallback);
             }
             tile.appendChild(img);
             tile.addEventListener('click', () => {
@@ -162,6 +169,8 @@ export async function openSharedMediaModal({
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `sm${key !== activeTab ? ' secondary' : ''}`;
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', key === activeTab ? 'true' : 'false');
         b.textContent = label;
         b.addEventListener('click', () => {
           activeTab = key;

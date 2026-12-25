@@ -143,3 +143,30 @@ git add android/ANDROID_AUDIT.md \
 git commit -m "fix(android): harden DraftSyncWorker, MainActivity, biometrics, and FCM"
 git push -u origin fix/android-audit-hardening
 ```
+
+## 9. Этап 1 (повторная проверка в `ilyatestov/krug-ai-studio`)
+
+При повторной верификации отчёта и реального кода `android/**` выявлены и исправлены пропущенные сценарии и слабые места в проверках:
+
+### Дополнительные исправления кода
+
+1. **`BiometricLockHelper.java` + `MainActivity.java` — закрытие обхода биометрии при холодном старте (`onColdStart`)**:
+   - Ранее при холодном старте после завершения/выгрузки процесса в `onStart()` не сбрасывался `KEY_LAST_BACKGROUNDED_MS`, а если льготный период 15 с ещё не истёк, повторный запуск открывал экран без запроса биометрии.
+   - Добавлен `BiometricLockHelper.onColdStart(Context, boolean hasSavedInstanceState)`, вызываемый в `MainActivity.onCreate()` до `onStart()`: при холодном запуске без `savedInstanceState` сбрасывает `KEY_LAST_BACKGROUNDED_MS` (если она была установлена), сохраняя 15-секундный grace period только при возврате из свёрнутого состояния или пересоздании `Activity`.
+2. **`MainActivity.java` — трекинг зеркал и гигиена URI/файлов/уведомлений**:
+   - `resolveMatchingServerBase(...)` отслеживает запуск из push-уведомлений на любое доверенное зеркало, а не только основной сервер.
+   - В `normalizeServerUrl()` добавлена проверка `SERVER_URL_FORBIDDEN_CHARS` и регистронезависимая схема `http://`/`https://`.
+   - В `resolveTrustedTargetUrl()` заблокированы URL с `userInfo` (`parsed.getUserInfo() != null`), а в `parseFileChooserResult()` добавлена явная защита от не-`RESULT_OK`.
+   - В `onDestroy()` и при повторном выборе файла обнуляется `pendingChooserParams = null`.
+   - Для Android `< Q` в `DownloadListener` добавлен `resolveUniqueFile(File dir, String fileName)` (исключает перезапись/коллизию одноимённых файлов в `Downloads`).
+   - Идентификаторы уведомлений переведены с `System.currentTimeMillis() % ...` на потокобезопасный `AtomicInteger NOTIFICATION_ID_SEQ`.
+3. **`DraftSyncWorker.java`**:
+   - В `normalizeValidServerUrl()` явно запрещены `?` и `#`.
+   - Добавлен `closeQuietly(HttpURLConnection)` со сливом error-stream перед `disconnect()`.
+
+### Усиление тестов до поведенческой проверки реального Java-кода
+
+- `tests/android_draft_sync_redirect.test.ts`, `tests/android_main_activity_hardening.test.ts`, `tests/android_fcm_and_security.test.ts` переведены с поверхностных строковых проверок на исполнение логики реальных Java-методов (компиляция в JS в Node-рантайме с моками `SharedPreferences` / URI / `File` / `HttpURLConnection`), включая граничные случаи (`onColdStart`, `userInfo`, `?`/`#`, переполнение `long`, редиректы `3xx`, коллизии имён файлов, `pendingChooserParams`).
+- Неизменяемое ограничение среды: Gradle/APK/JUnit и тестирование на реальном Android-устройстве в контейнере AI Studio по-прежнему недоступны (нет JDK, Android SDK и `adb`).
+- Целевой рабочий репозиторий для синхронизации AI Studio: `ilyatestov/krug-ai-studio` (`main`). Основной репозиторий `ilyatestov/krug` напрямую не модифицируется.
+

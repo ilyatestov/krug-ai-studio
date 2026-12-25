@@ -104,9 +104,12 @@ export function createAuthController({
     dom.chatHeaderTitle.textContent = 'Выберите чат';
     dom.chatHeaderMeta.textContent = '';
     dom.appEl.style.display = 'none';
+    dom.appEl.setAttribute('aria-hidden', 'true');
     dom.appEl.classList.remove('chat-open');
+    if (dom.mainEl) dom.mainEl.classList.add('no-chat');
     dom.mobileBackBtn.classList.remove('visible');
     dom.authSection.style.display = 'block';
+    dom.authSection.setAttribute('aria-hidden', 'false');
     dom.logoutBtn.classList.add('hidden');
     dom.adminBtn.classList.add('hidden');
     if (dom.sidebarToggleBtn) dom.sidebarToggleBtn.classList.add('hidden');
@@ -118,7 +121,10 @@ export function createAuthController({
 
   function showApp() {
     dom.authSection.style.display = 'none';
+    dom.authSection.setAttribute('aria-hidden', 'true');
     dom.appEl.style.display = 'flex';
+    dom.appEl.setAttribute('aria-hidden', 'false');
+    actions.syncSidebarTabs();
     dom.logoutBtn.classList.remove('hidden');
     dom.wsStatusEl.classList.remove('hidden');
     if (dom.sidebarToggleBtn) dom.sidebarToggleBtn.classList.remove('hidden');

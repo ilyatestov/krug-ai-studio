@@ -271,7 +271,7 @@ public class DraftSyncWorker extends Worker {
                 } catch (Exception e) {
                     needsRetry = true;
                 } finally {
-                    conn.disconnect();
+                    closeQuietly(conn);
                 }
             }
 
@@ -338,12 +338,33 @@ public class DraftSyncWorker extends Worker {
                 .apply();
     }
 
+    static void closeQuietly(@Nullable HttpURLConnection conn) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            java.io.InputStream err = conn.getErrorStream();
+            if (err != null) {
+                err.close();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+    }
+
     static String normalizeValidServerUrl(@Nullable String raw) {
         if (raw == null) {
             return "";
         }
         String trimmed = raw.trim();
-        if (trimmed.isEmpty() || WHITESPACE_OR_CTRL.matcher(trimmed).find() || trimmed.contains("\\")) {
+        if (trimmed.isEmpty()
+                || WHITESPACE_OR_CTRL.matcher(trimmed).find()
+                || trimmed.contains("\\")
+                || trimmed.contains("?")
+                || trimmed.contains("#")) {
             return "";
         }
         while (trimmed.endsWith("/") && trimmed.length() > 8) {

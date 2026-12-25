@@ -183,13 +183,13 @@ export function initStaticIcons(dom) {
   if (dom.searchToggleBtn) setButtonIcon(dom.searchToggleBtn, 'search', '', 16);
   if (dom.membersBtn) setButtonIcon(dom.membersBtn, 'users', '', 16);
   if (dom.chatSettingsBtn) setButtonIcon(dom.chatSettingsBtn, 'settings', '', 16);
-  if (dom.attachBtn) setButtonIcon(dom.attachBtn, 'paperclip', '', 18);
-  if (dom.emojiBtn) setButtonIcon(dom.emojiBtn, 'smile', '', 18);
-  if (dom.pollBtn) setButtonIcon(dom.pollBtn, 'poll', '', 18);
+  if (dom.attachBtn) setButtonIcon(dom.attachBtn, 'paperclip', 'Файл', 18, 'composer-btn-label');
+  if (dom.emojiBtn) setButtonIcon(dom.emojiBtn, 'smile', 'Эмодзи', 18, 'composer-btn-label');
+  if (dom.pollBtn) setButtonIcon(dom.pollBtn, 'poll', 'Опрос', 18, 'composer-btn-label');
   if (dom.callBtn) setButtonIcon(dom.callBtn, 'phone', '', 16);
   if (dom.tasksBtn) setButtonIcon(dom.tasksBtn, 'checkSquare', '', 16);
   if (dom.scheduleBtn) setButtonIcon(dom.scheduleBtn, 'clock', '', 16);
-  if (dom.voiceBtn) setButtonIcon(dom.voiceBtn, 'mic', '', 18);
+  if (dom.voiceBtn) setButtonIcon(dom.voiceBtn, 'mic', 'Голос', 18, 'composer-btn-label');
   if (dom.sendBtn) setButtonIcon(dom.sendBtn, 'send', '', 18);
   if (dom.togglePassBtn) setButtonIcon(dom.togglePassBtn, 'eye', '', 16);
   if (dom.lightboxPrevBtn) setButtonIcon(dom.lightboxPrevBtn, 'chevronLeft', '', 22);
@@ -301,6 +301,13 @@ export function createMediaTransport({
       })
       .catch(() => {
         imgEl.style.display = 'none';
+        const wrap = imgEl.parentElement;
+        if (wrap && !wrap.querySelector('.msg-thumb-fallback')) {
+          const fb = document.createElement('div');
+          fb.className = 'msg-thumb-fallback muted-text';
+          fb.textContent = 'Превью недоступно';
+          wrap.appendChild(fb);
+        }
       });
   }
 

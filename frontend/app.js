@@ -297,6 +297,7 @@ Object.assign(actions, {
   loadMessages: feed.loadMessages,
   syncChatDelta: feed.syncChatDelta,
   renderEmptyState: feed.renderEmptyState,
+  renderLoadingState: feed.renderLoadingState,
   renderMessageWindow: feed.renderMessageWindow,
   appendMessage: feed.appendMessage,
   jumpToChatMessage: feed.jumpToChatMessage,

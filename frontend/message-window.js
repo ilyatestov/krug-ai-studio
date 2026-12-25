@@ -49,6 +49,21 @@ export function createMessageWindowRenderer({
     messagesElement.appendChild(empty);
   }
 
+  function renderLoadingState(label = 'Загрузка сообщений…') {
+    messagesElement.innerHTML = '';
+    const box = documentRef.createElement('div');
+    box.className = 'messages-loading';
+    box.setAttribute('role', 'status');
+    box.setAttribute('aria-live', 'polite');
+    const spinner = documentRef.createElement('div');
+    spinner.className = 'loading-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    const text = documentRef.createElement('div');
+    text.textContent = label;
+    box.append(spinner, text);
+    messagesElement.appendChild(box);
+  }
+
   function ensureOlderButton(hiddenInMemory = 0) {
     let wrap = documentRef.getElementById('loadOlderWrap');
     if (!wrap) {
@@ -175,6 +190,7 @@ export function createMessageWindowRenderer({
 
   return {
     renderEmptyState,
+    renderLoadingState,
     ensureOlderButton,
     ensureNewerButton,
     createDayDivider,

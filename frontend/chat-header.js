@@ -1,39 +1,17 @@
 import {
-  countFolderUnread,
-  countUnreadStats,
-  formatLastSeen,
-  normalizePinnedMessages,
-  readChatDraft,
-  sortChatsByPinAndRecent,
-  writeChatDraft,
+  countFolderUnread, countUnreadStats, formatLastSeen, normalizePinnedMessages,
+  readChatDraft, sortChatsByPinAndRecent, writeChatDraft,
 } from './format.js';
 import { setButtonIcon } from './icons.js';
 import {
-  applyAvatarElement,
-  openChatSettingsModal,
-  openHelpModal,
-  openInviteJoinModal,
-  openMembersModal,
-  openNewChatModal,
-  openNotificationsModal,
-  openPinnedMessagesModal,
-  openQuickSwitcherModal,
-  openSharedMediaModal,
-  openUserProfileModal,
+  applyAvatarElement, openChatSettingsModal, openHelpModal, openInviteJoinModal,
+  openMembersModal, openNewChatModal, openNotificationsModal, openPinnedMessagesModal,
+  openQuickSwitcherModal, openSharedMediaModal, openUserProfileModal,
 } from './modals.js';
 import { bindChatSearchEvents } from './ui.js';
 
 export function createChatController({
-  state,
-  dom,
-  api,
-  media,
-  formatTime,
-  localizeChatKind,
-  actions,
-  openModal,
-  closeModal,
-  showToast,
+  state, dom, api, media, formatTime, localizeChatKind, actions, openModal, closeModal, showToast,
 }) {
   function syncSidebarTabs() {
     for (const btn of dom.folderTabButtons) {
@@ -201,7 +179,21 @@ export function createChatController({
       if (!state.currentChatId && state.chats.length > 0 && window.innerWidth > 720) {
         selectChat(state.chats[0].chat.id);
       }
-    } catch {}
+    } catch (err) {
+      if (!state.chats.length && dom.chatlistEl) {
+        dom.chatlistEl.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'card-item stack';
+        box.textContent = err?.message || 'Не удалось загрузить чаты';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'secondary sm';
+        btn.textContent = 'Повторить';
+        btn.onclick = () => void loadChats();
+        box.appendChild(btn);
+        dom.chatlistEl.appendChild(box);
+      }
+    }
   }
 
   async function selectChat(chatId) {
@@ -226,15 +218,21 @@ export function createChatController({
     actions.syncSelectionUi();
     actions.closeEmojiPicker();
     actions.hideMentionPopup();
+    dom.mainEl?.classList.remove('no-chat');
     dom.appEl.classList.add('chat-open');
     dom.mobileBackBtn.classList.add('visible');
+    const cachedTitle = state.chats.find((item) => item.chat?.id === chatId)?.chat?.title;
+    if (cachedTitle) dom.chatHeaderTitle.textContent = cachedTitle;
+    if (typeof actions.renderLoadingState === 'function') actions.renderLoadingState();
     if (state.currentUser) {
       dom.msgInput.value = readChatDraft(localStorage, state.currentUser.id, chatId);
       actions.autoResizeComposer();
     }
     actions.renderChatList();
     try {
-      state.currentChatInfo = await api(`/chats/${chatId}`);
+      const chatInfo = await api(`/chats/${chatId}`);
+      if (state.currentChatId !== chatId) return;
+      state.currentChatInfo = chatInfo;
       state.chatLastReadAt = state.currentChatInfo.last_read_at || null;
       const title = state.currentChatInfo.title || `Чат #${chatId}`;
       dom.chatHeaderTitle.textContent = title;
@@ -508,6 +506,7 @@ export function createChatController({
         onArchived: () => {
           state.currentChatId = null;
           state.currentChatInfo = null;
+          dom.mainEl?.classList.add('no-chat');
           actions.setSelectionMode(false);
           actions.closeEmojiPicker();
           actions.hideMentionPopup();
@@ -525,39 +524,18 @@ export function createChatController({
     });
     dom.newChatBtn.addEventListener('click', () => {
       openNewChatModal({
-        currentUser: state.currentUser,
-        api,
-        openModal,
-        closeModal,
-        onCreated: async (id) => {
-          await loadChats();
-          await selectChat(id);
-        },
+        currentUser: state.currentUser, api, openModal, closeModal,
+        onCreated: async (id) => { await loadChats(); await selectChat(id); },
       });
     });
     dom.notifBtn.addEventListener('click', () => {
-      void openNotificationsModal({
-        loadNotifications,
-        api,
-        openModal,
-        closeModal,
-        showToast,
-      });
+      void openNotificationsModal({ loadNotifications, api, openModal, closeModal, showToast });
     });
   }
 
   return {
-    syncSidebarTabs,
-    syncDocumentTitleAndUnreadTab,
-    canPinInCurrentChat,
-    applyPinnedState,
-    showUserProfile,
-    toggleChatPin,
-    loadChats,
-    selectChat,
-    openGlobalSearch,
-    handlePendingInvite,
-    loadNotifications,
-    bindEvents,
+    syncSidebarTabs, syncDocumentTitleAndUnreadTab, canPinInCurrentChat, applyPinnedState,
+    showUserProfile, toggleChatPin, loadChats, selectChat, openGlobalSearch,
+    handlePendingInvite, loadNotifications, bindEvents,
   };
 }

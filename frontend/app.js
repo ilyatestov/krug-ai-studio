@@ -389,6 +389,26 @@ if (dom.callBtn) {
   });
 }
 
+function openActiveWorkspaceWiki() {
+  const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId))
+    || (state.workspaces || [])[0];
+  if (!ws) {
+    dom.workspaceManageBtn?.click();
+    return;
+  }
+  for (const el of document.querySelectorAll('#appRail .rail-item')) {
+    const isWiki = el.id === 'railWikiBtn';
+    el.classList.toggle('active', isWiki);
+    if (isWiki) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  void openWorkspaceWikiModal({
+    workspaceId: ws.id, workspaceName: ws.name, api, getAuthHeaders, state,
+    formatTime, openModal, closeModal, showToast,
+    onOpenChat: (chatId) => void chatController.selectChat(chatId),
+  });
+}
+
 if (dom.tasksBtn) {
   dom.tasksBtn.addEventListener('click', () => {
     if (!state.currentChatId) return;
@@ -398,6 +418,7 @@ if (dom.tasksBtn) {
       api,
       openModal,
       showToast,
+      onOpenWiki: openActiveWorkspaceWiki,
     });
   });
 }
@@ -424,6 +445,7 @@ if (dom.workspaceManageBtn) {
         void openWorkspaceMediaModal({
           workspaceId: wsId,
           workspaceName: wsName,
+          workspaces: state.workspaces,
           api,
           fetchFileBlob: media.fetchFileBlob,
           thumbUrlCache: media.thumbUrlCache,
@@ -531,24 +553,12 @@ initChatInfoRail(document, {
   media,
   getFilePreviewKind,
   showToast,
-  onOpenWiki: () => {
-    const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId))
-      || (state.workspaces || [])[0];
-    if (!ws) {
-      dom.workspaceManageBtn?.click();
-      return;
-    }
-    void openWorkspaceWikiModal({
-      workspaceId: ws.id, workspaceName: ws.name, api, getAuthHeaders, state,
-      formatTime, openModal, closeModal, showToast,
-      onOpenChat: (chatId) => void chatController.selectChat(chatId),
-    });
-  },
+  onOpenWiki: openActiveWorkspaceWiki,
   onOpenFiles: () => {
     const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId));
     if (ws) {
       void openWorkspaceMediaModal({
-        workspaceId: ws.id, workspaceName: ws.name, api,
+        workspaceId: ws.id, workspaceName: ws.name, workspaces: state.workspaces, api,
         fetchFileBlob: media.fetchFileBlob, thumbUrlCache: media.thumbUrlCache,
         formatTime, openModal, closeModal, showToast,
         onOpenLightbox: lightbox.openLightbox,

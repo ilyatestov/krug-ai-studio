@@ -2,6 +2,7 @@ import {
   QUICK_REACTIONS,
   formatBytes,
   getFilePreviewKind,
+  getFileTone,
   isSafeHttpUrl,
   renderSafeMarkdownHtml,
 } from './format.js';
@@ -215,7 +216,7 @@ export function createMessageItemBuilder({
       fileBtn.className = 'secondary sm msg-file-btn';
       fileBtn.setAttribute('aria-label', `${m.file.filename} (${formatBytes(m.file.size)})`);
       const iconBox = document.createElement('span');
-      iconBox.className = 'msg-file-icon';
+      iconBox.className = `msg-file-icon ${getFileTone(m.file.filename)}`;
       iconBox.appendChild(createIcon('fileText', 18));
       const metaBox = document.createElement('span');
       metaBox.className = 'msg-file-meta';

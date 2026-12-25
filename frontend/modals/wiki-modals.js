@@ -1,3 +1,5 @@
+import { renderSafeMarkdownHtml } from '../format.js';
+import { createIcon } from '../icons.js';
 import { wireInlineConfirm } from '../ui.js';
 
 function buildHierarchyList(pages) {
@@ -33,13 +35,15 @@ export async function openWorkspaceWikiModal({
   showToast,
   onOpenChat,
 }) {
+  let currentWsId = Number(workspaceId);
+  let currentWsName = workspaceName || `#${currentWsId}`;
   let pages = [];
   let searchQuery = '';
   let activePage = null;
 
   const loadPages = async () => {
     const q = searchQuery.trim();
-    const res = await api(`/workspaces/${workspaceId}/wiki${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const res = await api(`/workspaces/${currentWsId}/wiki${q ? `?q=${encodeURIComponent(q)}` : ''}`);
     pages = Array.isArray(res?.pages) ? res.pages : [];
   };
 
@@ -71,17 +75,42 @@ export async function openWorkspaceWikiModal({
     return;
   }
 
-  openModal(`Wiki · ${workspaceName || `#${workspaceId}`}`, (body) => {
+  openModal(`База знаний · ${currentWsName}`, (body) => {
     const root = document.createElement('div');
-    root.className = 'stack';
+    root.className = 'stack wiki-modal-view';
 
     const renderList = () => {
       root.innerHTML = '';
 
+      const workspaces = Array.isArray(state?.workspaces) ? state.workspaces : [];
+      if (workspaces.length > 1) {
+        const wsSel = document.createElement('select');
+        wsSel.id = 'wikiWorkspaceSelect';
+        wsSel.setAttribute('aria-label', 'Рабочее пространство Wiki');
+        for (const w of workspaces) {
+          const opt = document.createElement('option');
+          opt.value = String(w.id);
+          opt.textContent = `Пространство: ${w.name}`;
+          if (Number(w.id) === currentWsId) opt.selected = true;
+          wsSel.appendChild(opt);
+        }
+        wsSel.addEventListener('change', async () => {
+          const nextId = Number(wsSel.value);
+          const found = workspaces.find((w) => Number(w.id) === nextId);
+          currentWsId = nextId;
+          currentWsName = found?.name || `#${nextId}`;
+          try {
+            await loadPages();
+            renderList();
+          } catch (err) {
+            showToast(err?.message || 'Не удалось загрузить базу знаний');
+          }
+        });
+        root.appendChild(wsSel);
+      }
+
       const topRow = document.createElement('div');
-      topRow.className = 'row';
-      topRow.style.flexWrap = 'wrap';
-      topRow.style.gap = '0.4rem';
+      topRow.className = 'row wiki-toolbar';
       const searchInput = document.createElement('input');
       searchInput.type = 'search';
       searchInput.placeholder = 'Поиск по страницам Wiki…';
@@ -126,7 +155,7 @@ export async function openWorkspaceWikiModal({
       exportMdBtn.className = 'secondary sm';
       exportMdBtn.textContent = 'Экспорт MD';
       exportMdBtn.addEventListener('click', () => {
-        downloadExport(`/workspaces/${workspaceId}/wiki/export?format=md`, `wiki_${workspaceId}.md`);
+        downloadExport(`/workspaces/${currentWsId}/wiki/export?format=md`, `wiki_${currentWsId}.md`);
       });
 
       topRow.append(searchInput, searchBtn, newBtn, exportMdBtn);
@@ -146,26 +175,34 @@ export async function openWorkspaceWikiModal({
       for (const { page, depth } of ordered) {
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = 'card-item row';
-        card.style.justifyContent = 'space-between';
-        card.style.textAlign = 'left';
+        card.className = 'card-item wiki-page-card';
         card.style.marginLeft = `${Math.min(depth, 4) * 18}px`;
 
+        const iconWrap = document.createElement('span');
+        iconWrap.className = `wiki-page-icon${depth === 0 ? ' is-root' : ''}`;
+        iconWrap.appendChild(createIcon(depth === 0 ? 'bookOpen' : 'fileText', 15));
+
         const left = document.createElement('div');
-        const titleEl = document.createElement('b');
-        titleEl.textContent = depth > 0 ? `↳ ${page.title}` : page.title;
+        left.className = 'wiki-page-info';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'wiki-page-title';
+        titleEl.textContent = page.title;
         const metaEl = document.createElement('div');
-        metaEl.className = 'muted-text';
-        metaEl.style.fontSize = '0.76rem';
-        metaEl.textContent = `v${page.version} · ${page.updated_by_name || ''} · ${formatTime(page.updated_at)}`;
+        metaEl.className = 'muted-text tabular-nums wiki-page-meta';
+        metaEl.textContent = `v${page.version} · ${page.updated_by_name || 'Автор'} · ${formatTime(page.updated_at)}`;
         left.append(titleEl, metaEl);
-        card.appendChild(left);
+
+        const chevron = document.createElement('span');
+        chevron.className = 'wiki-page-chevron';
+        chevron.appendChild(createIcon('chevronRight', 15));
+
+        card.append(iconWrap, left, chevron);
 
         card.addEventListener('click', async () => {
           if (card.disabled) return;
           card.disabled = true;
           try {
-            const detail = await api(`/workspaces/${workspaceId}/wiki/${page.id}`);
+            const detail = await api(`/workspaces/${currentWsId}/wiki/${page.id}`);
             activePage = detail?.page || null;
             if (activePage) renderView(activePage);
             else card.disabled = false;
@@ -214,21 +251,21 @@ export async function openWorkspaceWikiModal({
       expMd.className = 'secondary sm';
       expMd.textContent = 'MD';
       expMd.addEventListener('click', () => {
-        downloadExport(`/workspaces/${workspaceId}/wiki/${page.id}/export?format=md`, `wiki_${page.id}.md`);
+        downloadExport(`/workspaces/${currentWsId}/wiki/${page.id}/export?format=md`, `wiki_${page.id}.md`);
       });
       const expJson = document.createElement('button');
       expJson.type = 'button';
       expJson.className = 'secondary sm';
       expJson.textContent = 'JSON';
       expJson.addEventListener('click', () => {
-        downloadExport(`/workspaces/${workspaceId}/wiki/${page.id}/export?format=json`, `wiki_${page.id}.json`);
+        downloadExport(`/workspaces/${currentWsId}/wiki/${page.id}/export?format=json`, `wiki_${page.id}.json`);
       });
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'danger sm';
       wireInlineConfirm(delBtn, 'Удалить', 'Точно удалить?', async () => {
         try {
-          await api(`/workspaces/${workspaceId}/wiki/${page.id}`, { method: 'DELETE' });
+          await api(`/workspaces/${currentWsId}/wiki/${page.id}`, { method: 'DELETE' });
           showToast('Страница удалена');
           await loadPages();
           renderList();
@@ -241,14 +278,18 @@ export async function openWorkspaceWikiModal({
       bar.append(backBtn, editBtn, histBtn, expMd, expJson, delBtn);
       root.appendChild(bar);
 
+      const breadcrumb = document.createElement('div');
+      breadcrumb.className = 'wiki-breadcrumb muted-text';
+      breadcrumb.textContent = `Wiki · ${currentWsName} / ${page.title}`;
+      root.appendChild(breadcrumb);
+
       const titleEl = document.createElement('h3');
       titleEl.textContent = page.title;
-      titleEl.style.margin = '4px 0';
+      titleEl.className = 'wiki-doc-title';
       root.appendChild(titleEl);
 
       const metaEl = document.createElement('div');
-      metaEl.className = 'muted-text';
-      metaEl.style.fontSize = '0.78rem';
+      metaEl.className = 'muted-text tabular-nums wiki-doc-meta';
       metaEl.textContent = `Версия ${page.version} · Обновил(а): ${page.updated_by_name || ''} · ${formatTime(page.updated_at)}`;
       root.appendChild(metaEl);
 
@@ -272,11 +313,16 @@ export async function openWorkspaceWikiModal({
         root.appendChild(linksRow);
       }
 
-      const contentBox = document.createElement('pre');
-      contentBox.className = 'card-item';
-      contentBox.style.whiteSpace = 'pre-wrap';
-      contentBox.style.fontFamily = 'inherit';
-      contentBox.textContent = page.content || '(Пустая страница)';
+      const contentBox = document.createElement('div');
+      contentBox.className = 'card-item wiki-content-view';
+      if (page.content && page.content.trim()) {
+        contentBox.innerHTML = renderSafeMarkdownHtml(page.content);
+      } else {
+        const emptyBody = document.createElement('span');
+        emptyBody.className = 'muted-text';
+        emptyBody.textContent = '(Пустая страница)';
+        contentBox.appendChild(emptyBody);
+      }
       root.appendChild(contentBox);
     };
 
@@ -290,7 +336,7 @@ export async function openWorkspaceWikiModal({
       root.appendChild(backBtn);
 
       try {
-        const res = await api(`/workspaces/${workspaceId}/wiki/${page.id}/revisions`);
+        const res = await api(`/workspaces/${currentWsId}/wiki/${page.id}/revisions`);
         const revs = Array.isArray(res?.revisions) ? res.revisions : [];
         if (revs.length === 0) {
           const empty = document.createElement('div');
@@ -321,7 +367,7 @@ export async function openWorkspaceWikiModal({
             restoreBtn.className = 'secondary sm';
             wireInlineConfirm(restoreBtn, 'Восстановить', 'Точно восстановить?', async () => {
               try {
-                const restored = await api(`/workspaces/${workspaceId}/wiki/${page.id}/revisions/${r.id}/restore`, {
+                const restored = await api(`/workspaces/${currentWsId}/wiki/${page.id}/revisions/${r.id}/restore`, {
                   method: 'POST',
                 });
                 activePage = restored?.page || page;
@@ -455,8 +501,8 @@ export async function openWorkspaceWikiModal({
         saveBtn.disabled = true;
         try {
           const res = page
-            ? await api(`/workspaces/${workspaceId}/wiki/${page.id}`, { method: 'PUT', body: JSON.stringify(payload) })
-            : await api(`/workspaces/${workspaceId}/wiki`, { method: 'POST', body: JSON.stringify(payload) });
+            ? await api(`/workspaces/${currentWsId}/wiki/${page.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+            : await api(`/workspaces/${currentWsId}/wiki`, { method: 'POST', body: JSON.stringify(payload) });
           await loadPages();
           activePage = res?.page || null;
           showToast(page ? 'Страница обновлена' : 'Страница создана');

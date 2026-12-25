@@ -1,4 +1,4 @@
-import { formatBytes } from './format.js';
+import { formatBytes, getFileTone } from './format.js';
 import { createIcon, setButtonIcon } from './icons.js';
 
 function getMemberInitials(member) {
@@ -6,14 +6,6 @@ function getMemberInitials(member) {
   const parts = name.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return name.slice(0, 2).toUpperCase();
-}
-
-function getFileTone(filename) {
-  const ext = String(filename || '').split('.').pop()?.toLowerCase() || '';
-  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'tone-sheet';
-  if (['pdf', 'doc', 'docx', 'txt', 'md'].includes(ext)) return 'tone-doc';
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'tone-img';
-  return 'tone-doc';
 }
 
 export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
@@ -44,12 +36,18 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   const filesList = documentRef.getElementById('infoRailFilesList');
   const closeBtn = documentRef.getElementById('infoRailCloseBtn');
   const openBtn = documentRef.getElementById('infoRailOpenBtn');
+  const railBackdrop = documentRef.getElementById('infoRailBackdrop');
+  const modalBackdrop = documentRef.getElementById('modalBackdrop');
   const railUnreadBadge = documentRef.getElementById('railUnreadBadge');
   const mobUnreadBadge = documentRef.getElementById('mobUnreadBadge');
   const railNotifBadge = documentRef.getElementById('railNotifBadge');
   const railOnlineLabel = documentRef.getElementById('railOnlineLabel');
   const wsStatusEl = documentRef.getElementById('wsStatus');
   const notifCountEl = documentRef.getElementById('notifCount');
+  const railWsBtn = documentRef.getElementById('railWorkspaceBtn');
+  const railWsDot = documentRef.getElementById('railWorkspaceDot');
+  const railWsName = documentRef.getElementById('railWorkspaceName');
+  const workspaceSelectEl = documentRef.getElementById('workspaceSelect');
 
   // Hydrate left #appRail and mobile bottom nav icons
   for (const el of documentRef.querySelectorAll('[data-rail-icon]')) {
@@ -71,51 +69,116 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   if (openBtn) setButtonIcon(openBtn, 'panelLeft', '', 15);
 
   let isRailCollapsed = false;
+  let isDrawerOpen = false;
   try {
     isRailCollapsed = globalThis.localStorage?.getItem('krug_info_rail_closed') === '1';
   } catch {}
 
+  const isDrawerViewport = () =>
+    typeof globalThis.innerWidth === 'number' && globalThis.innerWidth < 1220;
+
   function applyRailVisibility() {
     const hasChat = !mainEl.classList.contains('no-chat');
+    const drawerMode = isDrawerViewport();
+    if (!hasChat || !drawerMode) isDrawerOpen = false;
     rail.classList.toggle('is-empty', !hasChat);
-    rail.classList.toggle('is-collapsed', isRailCollapsed);
-    if (openBtn) openBtn.classList.toggle('hidden', !hasChat || !isRailCollapsed);
+    rail.classList.toggle('is-collapsed', !drawerMode && isRailCollapsed);
+    rail.classList.toggle('is-drawer-open', hasChat && drawerMode && isDrawerOpen);
+    if (railBackdrop) {
+      railBackdrop.classList.toggle('open', hasChat && drawerMode && isDrawerOpen);
+      railBackdrop.setAttribute('aria-hidden', hasChat && drawerMode && isDrawerOpen ? 'false' : 'true');
+    }
+    if (openBtn) {
+      const showOpenBtn = hasChat && (drawerMode ? !isDrawerOpen : isRailCollapsed);
+      openBtn.classList.toggle('hidden', !showOpenBtn);
+      openBtn.setAttribute('aria-expanded', drawerMode ? (isDrawerOpen ? 'true' : 'false') : (!isRailCollapsed ? 'true' : 'false'));
+    }
   }
 
+  const closeDrawerIfNeeded = () => {
+    if (!isDrawerOpen) return;
+    isDrawerOpen = false;
+    applyRailVisibility();
+  };
+
   closeBtn?.addEventListener('click', () => {
-    isRailCollapsed = true;
-    try {
-      globalThis.localStorage?.setItem('krug_info_rail_closed', '1');
-    } catch {}
+    if (isDrawerViewport()) {
+      isDrawerOpen = false;
+    } else {
+      isRailCollapsed = true;
+      try {
+        globalThis.localStorage?.setItem('krug_info_rail_closed', '1');
+      } catch {}
+    }
     applyRailVisibility();
   });
 
   openBtn?.addEventListener('click', () => {
-    isRailCollapsed = false;
-    try {
-      globalThis.localStorage?.setItem('krug_info_rail_closed', '0');
-    } catch {}
+    if (isDrawerViewport()) {
+      isDrawerOpen = true;
+    } else {
+      isRailCollapsed = false;
+      try {
+        globalThis.localStorage?.setItem('krug_info_rail_closed', '0');
+      } catch {}
+    }
     applyRailVisibility();
+    if (isDrawerViewport()) closeBtn?.focus?.();
   });
+
+  railBackdrop?.addEventListener('click', closeDrawerIfNeeded);
+  documentRef.addEventListener?.('keydown', (e) => {
+    if (e.key === 'Escape' && isDrawerOpen) closeDrawerIfNeeded();
+  });
+  globalThis.addEventListener?.('resize', applyRailVisibility);
+
+  const railNavIds = [
+    'railChatsBtn',
+    'railWorkspacesBtn',
+    'railTasksBtn',
+    'railWikiBtn',
+    'railFilesBtn',
+    'railNotifBtn',
+    'railSettingsBtn',
+  ];
+  function setActiveRailButton(activeId) {
+    for (const id of railNavIds) {
+      const btn = documentRef.getElementById(id);
+      if (!btn) continue;
+      const isMatch = id === activeId;
+      btn.classList.toggle('active', isMatch);
+      if (isMatch) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
+  }
 
   // Left #appRail actions wired to real features
   const bindClick = (id, fn) => documentRef.getElementById(id)?.addEventListener('click', fn);
   bindClick('railChatsBtn', () => {
+    setActiveRailButton('railChatsBtn');
     documentRef.getElementById('mobileBackBtn')?.click();
     documentRef.getElementById('chatlist')?.scrollTo({ top: 0, behavior: 'smooth' });
   });
   bindClick('railWorkspacesBtn', () => {
+    setActiveRailButton('railWorkspacesBtn');
+    if (typeof onOpenWorkspaces === 'function') onOpenWorkspaces();
+    else documentRef.getElementById('workspaceManageBtn')?.click();
+  });
+  bindClick('railWorkspaceBtn', () => {
+    setActiveRailButton('railWorkspacesBtn');
     if (typeof onOpenWorkspaces === 'function') onOpenWorkspaces();
     else documentRef.getElementById('workspaceManageBtn')?.click();
   });
   const openTasksSmart = () => {
     if (state?.currentChatId) {
+      setActiveRailButton('railTasksBtn');
       if (typeof onOpenTasks === 'function') onOpenTasks();
       else documentRef.getElementById('tasksBtn')?.click();
       return;
     }
     const firstChat = documentRef.querySelector('#chatlist .chat-item-main');
     if (firstChat) {
+      setActiveRailButton('railTasksBtn');
       firstChat.click();
       setTimeout(() => {
         if (state?.currentChatId) {
@@ -130,16 +193,24 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
 
   bindClick('railTasksBtn', openTasksSmart);
   bindClick('railWikiBtn', () => {
+    setActiveRailButton('railWikiBtn');
     if (typeof onOpenWiki === 'function') onOpenWiki();
     else documentRef.getElementById('workspaceManageBtn')?.click();
   });
   bindClick('railFilesBtn', () => {
+    setActiveRailButton('railFilesBtn');
     if (typeof onOpenFiles === 'function') onOpenFiles();
     else if (state?.currentChatId) documentRef.getElementById('sharedMediaBtn')?.click();
     else documentRef.getElementById('workspaceManageBtn')?.click();
   });
-  bindClick('railNotifBtn', () => documentRef.getElementById('notifBtn')?.click());
-  bindClick('railSettingsBtn', () => documentRef.getElementById('profileBtn')?.click());
+  bindClick('railNotifBtn', () => {
+    setActiveRailButton('railNotifBtn');
+    documentRef.getElementById('notifBtn')?.click();
+  });
+  bindClick('railSettingsBtn', () => {
+    setActiveRailButton('railSettingsBtn');
+    documentRef.getElementById('profileBtn')?.click();
+  });
   bindClick('railLogoutBtn', () => documentRef.getElementById('logoutBtn')?.click());
 
   // Mobile bottom nav actions
@@ -152,8 +223,14 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   bindClick('mobNavProfileBtn', () => documentRef.getElementById('profileBtn')?.click());
 
   // Right rail links & rows
-  bindClick('infoRailMembersAllBtn', () => documentRef.getElementById('membersBtn')?.click());
-  bindClick('infoRailFilesAllBtn', () => documentRef.getElementById('sharedMediaBtn')?.click());
+  bindClick('infoRailMembersAllBtn', () => {
+    closeDrawerIfNeeded();
+    documentRef.getElementById('membersBtn')?.click();
+  });
+  bindClick('infoRailFilesAllBtn', () => {
+    closeDrawerIfNeeded();
+    documentRef.getElementById('sharedMediaBtn')?.click();
+  });
   headerMembers?.addEventListener('click', () => documentRef.getElementById('membersBtn')?.click());
   headerMembers?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -163,15 +240,15 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   });
 
   const rowMap = [
-    ['infoRailTasksRow', 'tasksBtn', 'checkSquare', 'Создать задачу'],
-    ['infoRailScheduleRow', 'scheduleBtn', 'clock', 'Отложенные сообщения'],
-    ['infoRailMuteRow', 'muteChatBtn', 'bell', 'Уведомления чата'],
-    ['infoRailPinRow', 'pinChatBtn', 'pin', 'Закрепить чат'],
-    ['infoRailSettingsRow', 'chatSettingsBtn', 'settings', 'Настройки чата'],
-    ['infoRailThemeRow', 'themeBtn', 'moon', 'Тёмная тема'],
+    ['infoRailTasksRow', 'tasksBtn', 'checkSquare', 'Создать задачу', true],
+    ['infoRailScheduleRow', 'scheduleBtn', 'clock', 'Отложенные сообщения', true],
+    ['infoRailMuteRow', 'muteChatBtn', 'bell', 'Уведомления чата', false],
+    ['infoRailPinRow', 'pinChatBtn', 'pin', 'Закрепить чат', false],
+    ['infoRailSettingsRow', 'chatSettingsBtn', 'settings', 'Настройки чата', true],
+    ['infoRailThemeRow', 'themeBtn', 'moon', 'Тёмная тема', false],
   ];
 
-  for (const [rowId, targetId, iconName, label] of rowMap) {
+  for (const [rowId, targetId, iconName, label, closesDrawer] of rowMap) {
     const row = documentRef.getElementById(rowId);
     if (!row) continue;
     setButtonIcon(row, iconName, label, 15);
@@ -180,7 +257,10 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     chevron.setAttribute('aria-hidden', 'true');
     chevron.textContent = '›';
     row.appendChild(chevron);
-    row.addEventListener('click', () => documentRef.getElementById(targetId)?.click());
+    row.addEventListener('click', () => {
+      if (closesDrawer) closeDrawerIfNeeded();
+      documentRef.getElementById(targetId)?.click();
+    });
   }
 
   function renderMemberStack(targetEl, members, maxShown) {
@@ -284,8 +364,21 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     }
   }
 
+  function syncWorkspaceButton() {
+    if (!railWsBtn || !railWsName) return;
+    const activeId = state?.activeWorkspaceId ? Number(state.activeWorkspaceId) : null;
+    const list = Array.isArray(state?.workspaces) ? state.workspaces : [];
+    const activeWs = activeId ? list.find((w) => Number(w.id) === activeId) : null;
+    railWsName.textContent = activeWs?.name || 'Все пространства';
+    railWsBtn.classList.toggle('is-filtered', Boolean(activeWs));
+    if (railWsDot) {
+      railWsDot.style.backgroundColor = activeWs?.color || '#3b82f6';
+    }
+  }
+
   function syncRail() {
     applyRailVisibility();
+    syncWorkspaceButton();
     const hasChat = !mainEl.classList.contains('no-chat');
     if (railTitle) railTitle.textContent = hasChat ? (headerTitle.textContent || 'Чат') : 'Выберите чат';
     if (railMeta) railMeta.textContent = hasChat ? (headerMeta.textContent || '') : '';
@@ -329,5 +422,19 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     if (messagesEl) obs.observe(messagesEl, { childList: true });
     const chatlistEl = documentRef.getElementById('chatlist');
     if (chatlistEl) obs.observe(chatlistEl, { childList: true, subtree: true });
+    if (workspaceSelectEl) obs.observe(workspaceSelectEl, { childList: true, subtree: true, attributes: true });
+    workspaceSelectEl?.addEventListener?.('change', syncWorkspaceButton);
+    if (modalBackdrop) {
+      const modalObs = new MutationObserver(() => {
+        const isClosed =
+          modalBackdrop.getAttribute('aria-hidden') === 'true' || modalBackdrop.style.display === 'none';
+        if (isClosed) {
+          setActiveRailButton('railChatsBtn');
+        } else {
+          closeDrawerIfNeeded();
+        }
+      });
+      modalObs.observe(modalBackdrop, { attributes: true, attributeFilter: ['style', 'aria-hidden'] });
+    }
   }
 }

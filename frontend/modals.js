@@ -11,8 +11,8 @@ export {
   openMembersModal,
   openNewChatModal,
 } from './modals/chat-manage.js';
+export { openNotificationsModal } from './modals/notif-modal.js';
 export {
-  openNotificationsModal,
   openProfileModal,
   openUserProfileModal,
 } from './modals/user-modals.js';

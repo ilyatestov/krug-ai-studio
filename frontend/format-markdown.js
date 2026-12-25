@@ -161,6 +161,15 @@ export function getFilePreviewKind(mimeType, filename) {
   return 'binary';
 }
 
+export function getFileTone(filename) {
+  const ext = String(filename || '').split('.').pop()?.toLowerCase() || '';
+  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return 'tone-sheet';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'fig'].includes(ext)) return 'tone-img';
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'tone-archive';
+  if (['mp4', 'webm', 'mov', 'mp3', 'wav', 'ogg', 'm4a'].includes(ext)) return 'tone-media';
+  return 'tone-doc';
+}
+
 export function formatBytes(bytes) {
   const num = Number(bytes || 0);
   if (!Number.isFinite(num) || num <= 0) return '1 КБ';

@@ -159,3 +159,51 @@
   - `frontend/sw.js` — `CACHE_NAME` поднят с `krug-shell-v43` до `krug-shell-v44`.
   - `tests/ux_ui_audit_fixes.test.ts` — добавлен регрессионный тест этапа 5 (всего **24** проверки).
 - **Примечание**: иконка `/icon-192.png` не перезаписывалась, чтобы сохранить консистентность с PWA/Android. Правая контекстная панель на desktop остаётся в модалках («Участники», «Материалы чата», «Настройки»), чтобы не сжимать ленту сообщений и не ломать существующие контракты.
+
+---
+
+## 8. Этап 6 — адаптивный drawer чата, обновление Wiki и «Файлов», группировка настроек (`2026-12-25 UTC`)
+
+- **Базовый commit `ilyatestov/krug-ai-studio` (`main`)**: `ee7b6727e0f13e3265936a296b70645f961d729a` (зелёные проверки CI 5/5).
+- **Сверка с `ilyatestov/krug` (`main`)**: `74f8d3d0` (`GPT_HANDOFF.md` — server-only Issue #107, `src/**` не затрагивались).
+- **Что улучшено**:
+  1. **Адаптивный slide-over drawer «Информация о чате» (`< 1220px`) и координация слоёв (`frontend/index.html`, `frontend/chat-info-rail.js`, `frontend/styles.css`)**:
+     - Добавлен `#infoRailBackdrop` и адаптивное поведение `#chatInfoRail.is-drawer-open` на ширине `< 1220px`: панель открывается по `#infoRailOpenBtn`, закрывается по кнопке закрытия, клику по backdrop, `Escape`, расширению окна `>= 1220px` и **автоматически** при открытии `#modalBackdrop` (исключено перекрытие модалки и drawer на узких экранах).
+     - Синхронизировано активное состояние `#appRail` (`setActiveRailButton` обновляет `.active` и `aria-current="page"`, а после закрытия модалки возвращает подсветку на `#railChatsBtn`).
+  2. **Единые «Файлы» и переработанная «База знаний» (Wiki) (`frontend/modals/file-cards.js`, `frontend/modals/media-modals.js`, `frontend/modals/wiki-modals.js`, `frontend/app.js`, `frontend/styles.css`)**:
+     - В общих материалах чата и рабочего пространства выделен скроллируемый контент `.shared-media-scroll`, добавлен переключатель пространства `#mediaWorkspaceSelect` и карточки файлов `.media-file-card` с цветовой маркировкой типов (`getFileTone`) и прямым скачиванием (`triggerFileDownload`, включая `KrugAndroid.saveBase64File`).
+     - На узких экранах (`<= 480px`) вкладки `.shared-media-tabs` перестроены в сетку `2×2` (исправлена обрезка вкладки «Ссылки» у правого края на `390px`).
+     - В «Базе знаний» добавлен переключатель рабочего пространства `#wikiWorkspaceSelect`, карточки разделов `.wiki-page-card` с иконками, навигация `.wiki-breadcrumb`, метаданные `.wiki-doc-meta` и безопасный рендеринг Markdown в `.wiki-content-view` (`renderSafeMarkdownHtml`, экранирует HTML/небезопасные ссылки). Модалки `.wiki-modal-view` и `.shared-media-view` расширены до `760px` на desktop.
+  3. **Единые цветовые тона файлов и сгруппированные настройки (`frontend/format-markdown.js`, `frontend/format.js`, `frontend/message-item.js`, `frontend/modals/user-modals.js`, `frontend/styles.css`)**:
+     - `getFileTone(filename)` (`tone-sheet` / `tone-img` / `tone-archive` / `tone-media` / `tone-doc`) применён единообразно в ленте сообщений, правой панели чата и модалке файлов.
+     - В настройках профиля добавлены смысловые заголовки секций `.modal-section-heading`: «Профиль», «Приватность и уведомления», «Внешний вид», «Безопасность и устройства».
+     - Убран `backdrop-filter: blur(2px)` с `#modalBackdrop`, задан фон `html, body { background: var(--bg); }`, а на `<= 420px` разрешён перенос `#chatHeaderActions`.
+  4. **PWA Service Worker (`frontend/sw.js`)**:
+     - В `SHELL_ASSETS` добавлен `'/modals/file-cards.js'`, `CACHE_NAME` поднят до `krug-shell-v51`.
+- **Верификация**:
+  - Все 49 клиентских JS-модулей укладываются в лимит `<= 580` строк (макс. `577`).
+  - `tests/ux_ui_audit_fixes.test.ts`: **26/26 pass** (добавлен регрессионный тест #26); полный `npm test`: **223/223 pass** (62 suites, 0 fail).
+  - Живой браузер (`playwright-cli`, `http://localhost:3000/ui`, `0` console/page errors): подтверждены `1440×900` (активный `#appRail`, создание и Markdown-рендер Wiki, переключатель пространств, 4 секции настроек), `900×760` (планшетный drawer `#chatInfoRail.is-drawer-open`), `390×844` и `360×740` (drawer + авто-закрытие при открытии модалки, сетка `2×2` `.shared-media-tabs` без обрезки, `scrollWidth === clientWidth`). Временная папка `.playwright-cli/` удалена.
+
+---
+
+## 9. Этап 7 — переключатель пространств в `#appRail` и интерактивные задачи/Канбан (`2026-12-25 UTC`)
+
+- **Сверка с `ilyatestov/krug` (`main`)**: `64a3f4fd` (`GPT_HANDOFF.md` §0E/§0F — аудит Issue #107 по транзакционному удалению файлов; только backend, AI Studio не затрагивает `src/**`).
+- **Что улучшено**:
+  1. **Переключатель рабочего пространства в левом рельсе `#appRail` (`frontend/index.html`, `frontend/chat-info-rail.js`, `frontend/styles.css`)**:
+     - Под логотипом KRUG добавлена кнопка `#railWorkspaceBtn` с цветным индикатором `#railWorkspaceDot` и названием активного пространства `#railWorkspaceName` («Все пространства» либо имя и цвет выбранного пространства).
+     - Значение синхронизируется автоматически через `syncWorkspaceButton()` при изменении `state.activeWorkspaceId`, `state.workspaces` и `#workspaceSelect`.
+  2. **Интерактивные задачи и Канбан (`frontend/modals/task-modals.js`, `frontend/app.js`, `frontend/styles.css`)**:
+     - Добавлен живой поиск `#taskSearchInput` (`Поиск задач…`) и фильтр `Мои` (`data-filter="mine"` — только открытые задачи текущего пользователя, после `[Все, Открытые, Готово]`).
+     - На карточках Канбана и строках списка добавлен встроенный селектор исполнителя `.task-inline-assignee` (`PUT /chats/:id/tasks/:taskId`), позволяющий в один клик переназначить задачу и переместить её между колонками **«Новые»** и **«В работе»**.
+     - Добавлена кнопка быстрого перехода `#tasksOpenWikiBtn` (`Wiki ›`) для открытия «Базы знаний» активного пространства; в `frontend/app.js` `openActiveWorkspaceWiki()` при таком переходе переводит активную подсветку левого рельса с `#railTasksBtn` на `#railWikiBtn`.
+  3. **Подсказка навигации в глобальном поиске и обновление SW (`frontend/modals/search-help.js`, `frontend/sw.js`)**:
+     - При открытии `Ctrl+K` с пустым полем ввода отображается подсказка по клавиатурной навигации (`↑↓` / `Enter`).
+     - `CACHE_NAME` в `frontend/sw.js` поднят с `krug-shell-v51` до `krug-shell-v52`.
+- **Верификация**:
+  - Все 49 клиентских JS-модулей укладываются в лимит `<= 580` строк (`frontend/app.js` — `576` строк).
+  - `tests/ux_ui_audit_fixes.test.ts`: **27/27 pass** (добавлен регрессионный тест #27); полный `npm test`: **224/224 pass** (62 suites, 0 fail).
+  - Живой браузер (`playwright-cli`, `http://localhost:3000/ui`, `0` console/page errors): подтверждены `1440×900` (синхронизация `#railWorkspaceBtn` при создании/выборе пространства, переназначение задачи в Канбане с `PUT 200` и переносом в «В работе», фильтр «Мои», поиск по задачам, переход `#tasksOpenWikiBtn` со сменой активной вкладки `#appRail` на `#railWikiBtn`) и `390×844` (Канбан-модалка без горизонтального переполнения, `docOverflow === 0`). `.playwright-cli/` удалена.
+
+

@@ -5,6 +5,7 @@ export {
   extractUrlsFromText,
   formatBytes,
   getFilePreviewKind,
+  getFileTone,
   isSafeHttpUrl,
   renderSafeMarkdownHtml,
 } from './format-markdown.js';
@@ -45,6 +46,7 @@ export {
   filterChatsByWorkspace,
   filterChatsLocally,
   filterUnreadChats,
+  formatChatPreviewTime,
   formatDayLabel,
   formatLastSeen,
   formatVoiceDuration,

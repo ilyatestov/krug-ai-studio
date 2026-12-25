@@ -1,3 +1,5 @@
+import { formatChatPreviewTime } from './format.js';
+
 export function createChatListRenderer({
   documentRef = globalThis.document,
   performanceRef = globalThis.performance,
@@ -57,12 +59,14 @@ export function createChatListRenderer({
       const c = item.chat;
       const unreadCount = Math.max(0, Number(item.unread_count || 0));
       const isPinned = Boolean(item.is_pinned);
+      const isMuted = Boolean(item.muted);
       const row = documentRef.createElement('div');
       row.className =
         'chat-item' +
         (c.id === getCurrentChatId() ? ' active' : '') +
         (unreadCount > 0 ? ' has-unread' : '') +
-        (isPinned ? ' pinned' : '');
+        (isPinned ? ' pinned' : '') +
+        (isMuted ? ' is-muted' : '');
 
       const mainBtn = documentRef.createElement('button');
       mainBtn.type = 'button';
@@ -90,7 +94,7 @@ export function createChatListRenderer({
       rightMeta.className = 'chat-item-meta-right';
       const kindSpan = documentRef.createElement('span');
       kindSpan.className = 'chat-item-kind';
-      kindSpan.textContent = item.muted ? `${kindText} · тихо` : kindText;
+      kindSpan.textContent = isMuted ? `${kindText} · тихо` : kindText;
       rightMeta.appendChild(kindSpan);
       if (unreadCount > 0) {
         const badge = documentRef.createElement('span');
@@ -98,6 +102,16 @@ export function createChatListRenderer({
         badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
         badge.setAttribute('aria-label', `Непрочитанных сообщений: ${unreadCount}`);
         rightMeta.appendChild(badge);
+      }
+      const lpObj = item.last_message_preview && typeof item.last_message_preview === 'object'
+        ? item.last_message_preview
+        : null;
+      const previewTime = formatChatPreviewTime(lpObj?.created_at || c.updated_at || '');
+      if (previewTime) {
+        const timeSpan = documentRef.createElement('span');
+        timeSpan.className = 'chat-item-time tabular-nums';
+        timeSpan.textContent = previewTime;
+        rightMeta.appendChild(timeSpan);
       }
       titleRow.append(titleSpan, rightMeta);
 
@@ -115,8 +129,16 @@ export function createChatListRenderer({
         if (typeof lp === 'string') {
           sub.textContent = lp;
         } else if (lp && typeof lp === 'object') {
-          const senderPrefix = lp.sender_username ? `${lp.sender_username}: ` : '';
-          sub.textContent = `${senderPrefix}${lp.body || ''}`;
+          if (lp.sender_username) {
+            const senderSpan = documentRef.createElement('span');
+            senderSpan.className = 'chat-item-sender';
+            senderSpan.textContent = `${lp.sender_username}: `;
+            const bodySpan = documentRef.createElement('span');
+            bodySpan.textContent = lp.body || '';
+            sub.append(senderSpan, bodySpan);
+          } else {
+            sub.textContent = lp.body || '';
+          }
         }
       } else {
         const metaText = `${c.topic ? c.topic + ' · ' : ''}${item.member_count || 1} уч.`;

@@ -10,9 +10,7 @@ import {
 import { wireInlineConfirm } from '../ui.js';
 import { applyAvatarElement, createAvatarElement } from './avatars.js';
 
-export async function openUserProfileModal({
-  userId, currentUser, api, fetchAvatarUrl, openModal, closeModal, showToast, onOpenDirectChat,
-}) {
+export async function openUserProfileModal({ userId, currentUser, api, fetchAvatarUrl, openModal, closeModal, showToast, onOpenDirectChat }) {
   if (!userId) return;
   try {
     const profile = await api(`/users/${userId}`);
@@ -109,44 +107,7 @@ export async function openUserProfileModal({
 }
 
 function mkEmptyCard(text) {
-  const el = document.createElement('div');
-  el.className = 'card-item muted-text';
-  el.textContent = text;
-  return el;
-}
-
-export async function openNotificationsModal({ loadNotifications, api, openModal, closeModal, showToast }) {
-  const items = await loadNotifications();
-  openModal('Уведомления', (body) => {
-    if (items.length === 0) {
-      body.appendChild(mkEmptyCard('Нет уведомлений'));
-      return;
-    }
-    const list = document.createElement('div');
-    list.className = 'stack';
-    for (const n of items) {
-      const row = document.createElement('div');
-      row.className = 'card-item';
-      row.textContent = `${n.is_read ? '' : 'Новое · '}${n.text}`;
-      list.appendChild(row);
-    }
-    const markBtn = document.createElement('button');
-    markBtn.type = 'button';
-    markBtn.style.marginTop = '0.7rem';
-    markBtn.textContent = 'Прочитать все';
-    markBtn.addEventListener('click', async () => {
-      markBtn.disabled = true;
-      try {
-        await api('/users/me/notifications/read', { method: 'POST' });
-        await loadNotifications();
-        closeModal();
-      } catch (err) {
-        markBtn.disabled = false;
-        showToast(err?.message || 'Не удалось обновить уведомления');
-      }
-    });
-    body.append(list, markBtn);
-  });
+  return Object.assign(document.createElement('div'), { className: 'card-item muted-text', textContent: text });
 }
 
 function mkTextInput(placeholder, value = '') {
@@ -244,6 +205,8 @@ export async function openProfileModal({
       const bioInp = mkTextInput('О себе', me.bio || '');
       const emailInp = mkTextInput('Email', me.email || '');
 
+      const mkSectionHeading = (title) =>
+        Object.assign(document.createElement('div'), { className: 'modal-section-heading', textContent: title });
       const makeCheckboxRow = (checked, text) => {
         const chk = document.createElement('input');
         chk.type = 'checkbox';
@@ -256,22 +219,10 @@ export async function openProfileModal({
         return { chk, lbl };
       };
 
-      const { chk: notifyChk, lbl: notifyLbl } = makeCheckboxRow(
-        Boolean(me.notify_enabled),
-        'Уведомления о сообщениях'
-      );
-      const { chk: onlineChk, lbl: onlineLbl } = makeCheckboxRow(
-        Boolean(me.privacy_online_visible),
-        'Показывать статус в сети и время последнего визита'
-      );
-      const { chk: showEmailChk, lbl: showEmailLbl } = makeCheckboxRow(
-        Boolean(me.privacy_show_email),
-        'Показывать Email другим участникам в профиле'
-      );
-      const { chk: compactChk, lbl: compactLbl } = makeCheckboxRow(
-        getCompactModePreference(localStorage),
-        'Компактный режим ленты сообщений'
-      );
+      const { chk: notifyChk, lbl: notifyLbl } = makeCheckboxRow(Boolean(me.notify_enabled), 'Уведомления о сообщениях');
+      const { chk: onlineChk, lbl: onlineLbl } = makeCheckboxRow(Boolean(me.privacy_online_visible), 'Показывать статус в сети и время последнего визита');
+      const { chk: showEmailChk, lbl: showEmailLbl } = makeCheckboxRow(Boolean(me.privacy_show_email), 'Показывать Email другим участникам в профиле');
+      const { chk: compactChk, lbl: compactLbl } = makeCheckboxRow(getCompactModePreference(localStorage), 'Компактный режим ленты сообщений');
       compactChk.addEventListener('change', () => {
         const active = setCompactModePreference(localStorage, compactChk.checked);
         document.body.classList.toggle('compact-feed', active);
@@ -466,7 +417,18 @@ export async function openProfileModal({
       });
       pushRow.append(pushEnBtn, pushTestBtn);
 
-      stack.append(headerRow, nameInp, bioInp, emailInp, notifyLbl, onlineLbl, showEmailLbl, compactLbl, scaleLbl, sidebarCollapsedLbl, saveBtn, tfaBtn, pushRow);
+      stack.append(
+        headerRow,
+        mkSectionHeading('Профиль'),
+        nameInp, bioInp, emailInp,
+        mkSectionHeading('Приватность и уведомления'),
+        notifyLbl, onlineLbl, showEmailLbl,
+        mkSectionHeading('Внешний вид'),
+        compactLbl, scaleLbl, sidebarCollapsedLbl,
+        saveBtn,
+        mkSectionHeading('Безопасность и устройства'),
+        tfaBtn, pushRow
+      );
 
       if (me.can_claim_admin && me.role !== 'admin') {
         const claimBtn = document.createElement('button');

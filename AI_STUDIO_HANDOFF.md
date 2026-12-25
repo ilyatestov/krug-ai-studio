@@ -4,6 +4,64 @@
 
 ---
 
+## 0F. Этап 7 — переключатель пространств в `#appRail` и интерактивные задачи/Канбан (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `64a3f4fd` (`GPT_HANDOFF.md` §0E/§0F — аудит транзакционного удаления файлов для Issue #107; только backend, `frontend/**` и `android/**` не затрагиваются).
+- **Границы соблюдены**: изменены только клиентские файлы (`frontend/**`, `tests/ux_ui_audit_fixes.test.ts`, документация). `src/**`, миграции, ACL и API-контракты не менялись; все 49 клиентских модулей укладываются в `<= 580` строк (`frontend/app.js` — `576` строк).
+
+### Что сделано (`READY_FOR_REVIEW`)
+
+1. **Переключатель рабочего пространства в левом рельсе (`frontend/index.html`, `frontend/chat-info-rail.js`, `frontend/styles.css`)**:
+   - Под логотипом KRUG добавлена кнопка `#railWorkspaceBtn` с цветным индикатором `#railWorkspaceDot` и названием текущего фильтра `#railWorkspaceName`; синхронизация с `state.activeWorkspaceId`, `state.workspaces` и `#workspaceSelect` выполняется автоматически.
+2. **Интерактивные задачи и Канбан (`frontend/modals/task-modals.js`, `frontend/app.js`, `frontend/styles.css`)**:
+   - Добавлены поиск `#taskSearchInput` и фильтр `Мои` (`data-filter="mine"`, размещён после `[Все, Открытые, Готово]`).
+   - В список и карточки Канбана добавлен встроенный селектор исполнителя `.task-inline-assignee` (`PUT /chats/:id/tasks/:taskId`), сразу переносящий задачу между колонками **«Новые»** и **«В работе»**.
+   - Добавлена кнопка быстрого перехода `#tasksOpenWikiBtn` (`Wiki ›`) в «Базу знаний» активного пространства; `openActiveWorkspaceWiki()` в `frontend/app.js` синхронно переводит активную подсветку левого рельса на `#railWikiBtn`.
+3. **Глобальный поиск, PWA, тесты и документация (`frontend/modals/search-help.js`, `frontend/sw.js`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/DESIGN_SYSTEM.md`, `frontend/UX_UI_AUDIT.md`)**:
+   - В `openQuickSwitcherModal` при пустом запросе сразу отображается подсказка по клавиатурной навигации (`↑↓` / `Enter`).
+   - `CACHE_NAME` в `frontend/sw.js` поднят с `krug-shell-v51` до `krug-shell-v52`.
+   - Добавлен регрессионный тест #27 в `tests/ux_ui_audit_fixes.test.ts`; обновлены `frontend/DESIGN_SYSTEM.md` и `frontend/UX_UI_AUDIT.md` (§9).
+
+### Проверки (этап 7)
+
+- `npm test`: **224/224 pass** (62 suites, 0 fail, 0 skipped; включая **27/27** в `tests/ux_ui_audit_fixes.test.ts`).
+- `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`, проверка модулей `<= 580` строк) — выполнены после финальных правок.
+- Живой браузер (`playwright-cli` на `http://localhost:3000/ui`, `0` ошибок консоли): проверены `1440×900` (синхронизация `#railWorkspaceBtn`, inline-смена исполнителя в Канбане с `PUT 200`, фильтр «Мои», поиск по задачам, переход из Задач в Wiki с обновлением активной вкладки `#railWikiBtn`) и `390×844` (Канбан без горизонтального переполнения). `.playwright-cli/` удалена.
+- Недоступно в контейнере AI Studio: прямой Push/комментарии в GitHub и сборка/тесты Android Gradle/APK.
+
+---
+
+## 0E. Этап 6 — адаптивный drawer чата, обновление Wiki и «Файлов», группировка настроек (`2026-12-25 UTC`)
+
+- **Подтверждено в `ilyatestov/krug-ai-studio` (`main`)**: commit `ee7b6727e0f13e3265936a296b70645f961d729a` прошёл все 5 проверок CI зелёным цветом (`verify`, `postgres-integration`, `e2e`, `docker`, `Dependabot`). PR #1 (`056e47ac`, `softprops/action-gh-release` v2 → v3) уже перекрыт обновлением до `@v3` в `main` (PR #1 можно закрыть вручную, если Dependabot не закроет его автоматически).
+- **Прочитано из `ilyatestov/krug` (`main`)**: `74f8d3d0` (`GPT_HANDOFF.md` §0D — backend-only Issue #107 не затрагивается AI Studio).
+- **Границы соблюдены**: изменены только `frontend/**`, `tests/ux_ui_audit_fixes.test.ts` и документация (`frontend/DESIGN_SYSTEM.md`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`). `src/**`, миграции, ACL и API-контракты не менялись; все 49 модулей `frontend/**/*.js` укладываются в лимит `<= 580` строк.
+
+### Что сделано (`READY_FOR_REVIEW`)
+
+1. **Адаптивный drawer «Информация о чате» (`< 1220px`) и синхронизация `#appRail`**:
+   - `frontend/index.html`, `frontend/chat-info-rail.js`, `frontend/styles.css`: добавлен `#infoRailBackdrop` и slide-over drawer `#chatInfoRail.is-drawer-open` (открытие по `#infoRailOpenBtn`, закрытие по кнопке/backdrop/`Escape`/resize `>= 1220px` и авто-закрытие при открытии `#modalBackdrop`); `setActiveRailButton()` синхронизирует `.active` и `aria-current="page"` на `#appRail` с возвратом на `#railChatsBtn` после закрытия модалки.
+2. **Единые «Файлы» и переработанная «База знаний» (Wiki)**:
+   - `frontend/modals/file-cards.js` (новый модуль): `buildSharedFileCard` и `triggerFileDownload` (включая `KrugAndroid.saveBase64File`).
+   - `frontend/modals/media-modals.js`, `frontend/app.js`: переключатель рабочего пространства `#mediaWorkspaceSelect`, карточки файлов `.media-file-card` во вкладке «Файлы», скролл-область `.shared-media-scroll` и сетка вкладок `2×2` на экранах `<= 480px`.
+   - `frontend/modals/wiki-modals.js`: переключатель `#wikiWorkspaceSelect`, карточки разделов `.wiki-page-card` с иконками, хлебные крошки `.wiki-breadcrumb`, метаданные `.wiki-doc-meta` и безопасный рендеринг Markdown в `.wiki-content-view` (`renderSafeMarkdownHtml`). Ширина `#modalCard` для Wiki и материалов увеличена до `760px` на desktop.
+3. **Цветовые тона файлов и группировка настроек**:
+   - `frontend/format-markdown.js`, `frontend/format.js`, `frontend/message-item.js`: единая функция `getFileTone(filename)` (`tone-sheet` / `tone-img` / `tone-archive` / `tone-media` / `tone-doc`) для ленты сообщений, правой панели и списка файлов.
+   - `frontend/modals/user-modals.js`: 4 смысловые группы настроек (`.modal-section-heading`: «Профиль», «Приватность и уведомления», «Внешний вид», «Безопасность и устройства»).
+   - `frontend/styles.css`, `frontend/sw.js`: `html, body { background: var(--bg); }`, убран `backdrop-filter` на `#modalBackdrop`, добавлен перенос `#chatHeaderActions` на `<= 420px`, `/modals/file-cards.js` включён в `SHELL_ASSETS`, а `CACHE_NAME` поднят с `krug-shell-v50` до `krug-shell-v51`.
+4. **Тесты и документация**:
+   - `tests/ux_ui_audit_fixes.test.ts`: добавлен регрессионный тест #26.
+   - `frontend/DESIGN_SYSTEM.md` и `frontend/UX_UI_AUDIT.md` (§8): обновлены под изменения этапа 6.
+
+### Проверки (этап 6)
+
+- `npm test`: **223/223 pass** (62 suites, 0 fail, 0 skipped; включая **26/26** в `tests/ux_ui_audit_fixes.test.ts`).
+- `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`, в т.ч. проверка длины модулей `<= 580` строк) — выполнены после финальных правок.
+- Живой браузер (`playwright-cli` на `http://localhost:3000/ui`, `0` ошибок консоли): проверены `1440×900`, `900×760`, `390×844` и `360×740` (drawer без наложения с модалками, Markdown Wiki, переключатель пространств, 4 секции настроек, 2×2 вкладки материалов без горизонтального переполнения). Временная папка `.playwright-cli/` удалена.
+- Недоступно в контейнере AI Studio: прямой Push/закрытие PR #1 на GitHub и сборка/тесты Android Gradle/APK.
+
+---
+
 ## 0D. Фикс PR #1 + починка E2E CI (`#profileBtn`) + Kanban-режим задач (`2026-12-25 UTC`)
 
 - **Прочитано из `ilyatestov/krug` (`main`)**: `74f8d3d0` (`GPT_HANDOFF.md` §0D — подтверждение merge PR #106, фиксация server-only Issue #107 по транзакционному удалению файлов без вмешательства AI Studio в `src/**`).

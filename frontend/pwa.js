@@ -40,7 +40,7 @@ export function initPwaInstall({
       updateButton.textContent = 'Обновить';
     }
     if (updateBanner) {
-      updateBanner.classList.remove('hidden');
+      updateBanner.classList.add('hidden');
     }
   }
 

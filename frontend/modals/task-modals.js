@@ -15,6 +15,7 @@ export async function openChatTasksModal({
   api,
   openModal,
   showToast,
+  onOpenWiki = null,
 }) {
   if (!chatId) return;
 
@@ -28,6 +29,7 @@ export async function openChatTasksModal({
 
   let tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
   let activeFilter = 'all';
+  let searchQuery = '';
   let viewMode = 'list';
   try {
     if (globalThis.localStorage?.getItem('krug_tasks_view') === 'kanban') viewMode = 'kanban';
@@ -49,6 +51,22 @@ export async function openChatTasksModal({
     progressTrack.appendChild(progressBar);
     progressWrap.append(progressLabel, progressTrack);
 
+    const members = Array.isArray(state.currentChatInfo?.members) ? state.currentChatInfo.members : [];
+    const populateAssigneeSelect = (sel, currentAssigneeId = null, emptyLabel = 'Без исполнителя') => {
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = emptyLabel;
+      sel.appendChild(noneOpt);
+      for (const m of members) {
+        if (!m?.user_id) continue;
+        const opt = document.createElement('option');
+        opt.value = String(m.user_id);
+        opt.textContent = m.display_name || (m.username ? `@${m.username}` : `#${m.user_id}`);
+        sel.appendChild(opt);
+      }
+      if (currentAssigneeId) sel.value = String(currentAssigneeId);
+    };
+
     const form = document.createElement('form');
     form.id = 'tasksCreateForm';
     form.className = 'tasks-create-form';
@@ -66,17 +84,7 @@ export async function openChatTasksModal({
     const assigneeSelect = document.createElement('select');
     assigneeSelect.id = 'taskAssigneeSelect';
     assigneeSelect.setAttribute('aria-label', 'Исполнитель');
-    const noneOpt = document.createElement('option');
-    noneOpt.value = '';
-    noneOpt.textContent = 'Без исполнителя';
-    assigneeSelect.appendChild(noneOpt);
-    for (const m of state.currentChatInfo?.members || []) {
-      if (!m?.user_id) continue;
-      const opt = document.createElement('option');
-      opt.value = String(m.user_id);
-      opt.textContent = m.display_name || (m.username ? `@${m.username}` : `#${m.user_id}`);
-      assigneeSelect.appendChild(opt);
-    }
+    populateAssigneeSelect(assigneeSelect, null, 'Без исполнителя');
 
     const dueInput = document.createElement('input');
     dueInput.id = 'taskDueDateInput';
@@ -102,6 +110,7 @@ export async function openChatTasksModal({
       { key: 'all', label: 'Все' },
       { key: 'open', label: 'Открытые' },
       { key: 'done', label: 'Готово' },
+      { key: 'mine', label: 'Мои' },
     ].map((f) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -120,6 +129,20 @@ export async function openChatTasksModal({
       });
       filtersRow.appendChild(btn);
       return btn;
+    });
+
+    const rightTools = document.createElement('div');
+    rightTools.className = 'tasks-toolbar-right';
+
+    const searchInput = document.createElement('input');
+    searchInput.id = 'taskSearchInput';
+    searchInput.type = 'search';
+    searchInput.className = 'tasks-search-input';
+    searchInput.placeholder = 'Поиск задач…';
+    searchInput.setAttribute('aria-label', 'Поиск задач');
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value.trim().toLowerCase();
+      renderList();
     });
 
     const viewSwitch = document.createElement('div');
@@ -151,7 +174,18 @@ export async function openChatTasksModal({
       viewSwitch.appendChild(btn);
       return btn;
     });
-    toolbar.append(filtersRow, viewSwitch);
+
+    rightTools.append(searchInput, viewSwitch);
+    if (typeof onOpenWiki === 'function') {
+      const wikiBtn = document.createElement('button');
+      wikiBtn.id = 'tasksOpenWikiBtn';
+      wikiBtn.type = 'button';
+      wikiBtn.className = 'secondary sm tasks-wiki-btn';
+      setButtonIcon(wikiBtn, 'bookOpen', 'Wiki ›', 13);
+      wikiBtn.addEventListener('click', () => onOpenWiki());
+      rightTools.appendChild(wikiBtn);
+    }
+    toolbar.append(filtersRow, rightTools);
 
     const listWrap = document.createElement('div');
     listWrap.id = 'tasksList';
@@ -176,9 +210,7 @@ export async function openChatTasksModal({
           method: 'PUT',
           body: JSON.stringify({ is_done: chk.checked ? 1 : 0 }),
         });
-        if (res?.task) {
-          tasks = tasks.map((item) => (item.id === task.id ? res.task : item));
-        }
+        if (res?.task) tasks = tasks.map((item) => (item.id === task.id ? res.task : item));
         tasks.sort((a, b) => (a.is_done !== b.is_done ? a.is_done - b.is_done : b.id - a.id));
         renderList();
       } catch (err) {
@@ -186,6 +218,30 @@ export async function openChatTasksModal({
         chk.disabled = false;
         showToast(err?.message || 'Не удалось обновить задачу');
       }
+    };
+
+    const buildInlineAssigneeSelect = (task) => {
+      const sel = document.createElement('select');
+      sel.className = 'task-inline-assignee';
+      sel.setAttribute('aria-label', `Исполнитель задачи: ${task.title}`);
+      populateAssigneeSelect(sel, task.assignee_id || null, 'Без исп.');
+      sel.addEventListener('change', async () => {
+        const nextVal = sel.value ? Number(sel.value) : null;
+        sel.disabled = true;
+        try {
+          const res = await api(`/chats/${chatId}/tasks/${task.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ assignee_id: nextVal }),
+          });
+          if (res?.task) tasks = tasks.map((item) => (item.id === task.id ? res.task : item));
+          renderList();
+        } catch (err) {
+          sel.value = task.assignee_id ? String(task.assignee_id) : '';
+          sel.disabled = false;
+          showToast(err?.message || 'Не удалось сменить исполнителя');
+        }
+      });
+      return sel;
     };
 
     const buildDeleteButton = (task) => {
@@ -214,6 +270,18 @@ export async function openChatTasksModal({
       return delBtn;
     };
 
+    const formatDueBadge = (dueDate, isDone, todayIso) => {
+      const d = new Date(dueDate);
+      const valid = !Number.isNaN(d.getTime());
+      const dueIso = valid ? d.toISOString().slice(0, 10) : String(dueDate);
+      const due = document.createElement('span');
+      due.className = `kanban-due tabular-nums${!isDone && dueIso < todayIso ? ' is-overdue' : ''}`;
+      due.textContent = valid
+        ? `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`
+        : String(dueDate);
+      return due;
+    };
+
     const renderKanban = (filtered) => {
       listWrap.className = 'tasks-kanban';
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -229,7 +297,7 @@ export async function openChatTasksModal({
       }
 
       for (const col of cols) {
-        if (activeFilter === 'open' && col.key === 'done') continue;
+        if ((activeFilter === 'open' || activeFilter === 'mine') && col.key === 'done') continue;
         if (activeFilter === 'done' && col.key !== 'done') continue;
 
         const colEl = document.createElement('section');
@@ -281,23 +349,16 @@ export async function openChatTasksModal({
 
             const foot = document.createElement('div');
             foot.className = 'kanban-card-foot';
-            if (task.assignee_name) {
+            if (members.length > 0 && !task.is_done) {
+              foot.appendChild(buildInlineAssigneeSelect(task));
+            } else if (task.assignee_name) {
               const badge = document.createElement('span');
               badge.className = 'kanban-pill';
               badge.textContent = task.assignee_name;
               foot.appendChild(badge);
             }
             if (task.due_date) {
-              const due = document.createElement('span');
-              const d = new Date(task.due_date);
-              const valid = !Number.isNaN(d.getTime());
-              const dueIso = valid ? d.toISOString().slice(0, 10) : String(task.due_date);
-              const isOverdue = !task.is_done && dueIso < todayIso;
-              due.className = `kanban-due tabular-nums${isOverdue ? ' is-overdue' : ''}`;
-              due.textContent = valid
-                ? `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`
-                : String(task.due_date);
-              foot.appendChild(due);
+              foot.appendChild(formatDueBadge(task.due_date, task.is_done, todayIso));
             }
             if (canDeleteTask(task)) {
               const spacer = document.createElement('span');
@@ -316,9 +377,15 @@ export async function openChatTasksModal({
     const renderList = () => {
       updateProgress();
       listWrap.innerHTML = '';
+      const myId = state.currentUser?.id ? Number(state.currentUser.id) : null;
       const filtered = tasks.filter((t) => {
-        if (activeFilter === 'open') return !t.is_done;
-        if (activeFilter === 'done') return Boolean(t.is_done);
+        if (activeFilter === 'open' && t.is_done) return false;
+        if (activeFilter === 'done' && !t.is_done) return false;
+        if (activeFilter === 'mine' && (t.is_done || !myId || Number(t.assignee_id) !== myId)) return false;
+        if (searchQuery) {
+          const hay = `${t.title || ''} ${t.assignee_name || ''}`.toLowerCase();
+          if (!hay.includes(searchQuery)) return false;
+        }
         return true;
       });
       if (viewMode === 'kanban') {
@@ -330,8 +397,11 @@ export async function openChatTasksModal({
       if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'muted-text tasks-empty-hint';
-        empty.textContent =
-          activeFilter === 'all' ? 'В этом чате пока нет задач.' : 'Нет задач в выбранном фильтре.';
+        empty.textContent = searchQuery
+          ? 'По вашему запросу задач не найдено.'
+          : activeFilter === 'all'
+            ? 'В этом чате пока нет задач.'
+            : 'Нет задач в выбранном фильтре.';
         listWrap.appendChild(empty);
         return;
       }
@@ -371,6 +441,7 @@ export async function openChatTasksModal({
 
         label.append(chk, textWrap);
         row.appendChild(label);
+        if (members.length > 0 && !task.is_done) row.appendChild(buildInlineAssigneeSelect(task));
         if (canDeleteTask(task)) row.appendChild(buildDeleteButton(task));
         listWrap.appendChild(row);
       }

@@ -529,7 +529,15 @@ export function createChatController({
       });
     });
     dom.notifBtn.addEventListener('click', () => {
-      void openNotificationsModal({ loadNotifications, api, openModal, closeModal, showToast });
+      void openNotificationsModal({
+        loadNotifications,
+        api,
+        formatTime,
+        openModal,
+        closeModal,
+        showToast,
+        onJumpToMessage: (chatId, msgId) => actions.jumpToChatMessage(chatId, msgId),
+      });
     });
   }
 

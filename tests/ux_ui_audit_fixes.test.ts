@@ -1320,4 +1320,474 @@ describe('UX/UI Audit Fixes & Regressions', () => {
       '#profileBtn must remain visible on desktop >= 1040px so E2E profile/2FA flow passes'
     );
   });
+
+  it('stage 6: responsive info drawer, rail active state, file tones, Wiki/Files switchers, settings sections, and sw.js', async () => {
+    const { getFileTone, renderSafeMarkdownHtml } = await import('../frontend/format.js');
+    assert.equal(getFileTone('report.xlsx'), 'tone-sheet');
+    assert.equal(getFileTone('cover.png'), 'tone-img');
+    assert.equal(getFileTone('release.zip'), 'tone-archive');
+    assert.equal(getFileTone('demo.mp4'), 'tone-media');
+    assert.equal(getFileTone('spec.pdf'), 'tone-doc');
+
+    const safeHtml = renderSafeMarkdownHtml('**Важно** <script>alert(1)</script>');
+    assert.match(safeHtml, /<strong>Важно<\/strong>/);
+    assert.ok(!safeHtml.includes('<script>'));
+    assert.ok(safeHtml.includes('&lt;script&gt;'));
+
+    const { doc, makeNode } = createFakeDom();
+    const docListeners = new Map<string, Array<(e: unknown) => void>>();
+    const docProxy = {
+      ...doc,
+      documentElement: makeNode('html'),
+      addEventListener(type: string, fn: (e: unknown) => void) {
+        const arr = docListeners.get(type) || [];
+        arr.push(fn);
+        docListeners.set(type, arr);
+      },
+      removeEventListener() {},
+    };
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevInnerWidth = (globalThis as { innerWidth?: unknown }).innerWidth;
+    (globalThis as { document?: unknown }).document = docProxy;
+    (globalThis as { innerWidth?: number }).innerWidth = 900;
+    try {
+      const makeId = (tag: string, id: string, text = '') => {
+        const el = makeNode(tag);
+        el.id = id;
+        el.textContent = text;
+        doc.body.appendChild(el);
+        return el;
+      };
+      const mainEl = makeId('div', 'main');
+      const rail = makeId('aside', 'chatInfoRail');
+      makeId('div', 'chatHeaderAvatar');
+      makeId('div', 'chatHeaderTitle', 'Общий круг');
+      makeId('div', 'chatHeaderMeta', '12 участников');
+      const closeBtn = makeId('button', 'infoRailCloseBtn');
+      const openBtn = makeId('button', 'infoRailOpenBtn');
+      const backdrop = makeId('div', 'infoRailBackdrop');
+      makeId('div', 'modalBackdrop');
+      const railChatsBtn = makeId('button', 'railChatsBtn');
+      railChatsBtn.classList.add('active');
+      const railWikiBtn = makeId('button', 'railWikiBtn');
+      makeId('button', 'railFilesBtn');
+      makeId('button', 'railWorkspacesBtn');
+      makeId('button', 'railTasksBtn');
+      makeId('button', 'railNotifBtn');
+      makeId('button', 'railSettingsBtn');
+
+      const { initChatInfoRail } = await import('../frontend/chat-info-rail.js');
+      initChatInfoRail(docProxy as unknown as Document, {
+        state: { chats: [], loadedMessages: [], currentChatId: 5 },
+        onOpenWiki: () => {},
+        onOpenFiles: () => {},
+      });
+
+      assert.equal(mainEl.classList.contains('no-chat'), false);
+      assert.equal(openBtn.classList.contains('hidden'), false);
+      assert.equal(openBtn.getAttribute('aria-expanded'), 'false');
+      assert.equal(rail.classList.contains('is-drawer-open'), false);
+
+      openBtn.click();
+      assert.equal(rail.classList.contains('is-drawer-open'), true);
+      assert.equal(backdrop.classList.contains('open'), true);
+      assert.equal(openBtn.getAttribute('aria-expanded'), 'true');
+
+      for (const fn of docListeners.get('keydown') || []) fn({ key: 'Escape' });
+      assert.equal(rail.classList.contains('is-drawer-open'), false);
+      assert.equal(backdrop.classList.contains('open'), false);
+
+      openBtn.click();
+      assert.equal(rail.classList.contains('is-drawer-open'), true);
+      backdrop.click();
+      assert.equal(rail.classList.contains('is-drawer-open'), false);
+      closeBtn.click();
+
+      railWikiBtn.click();
+      assert.equal(railWikiBtn.classList.contains('active'), true);
+      assert.equal(railWikiBtn.getAttribute('aria-current'), 'page');
+      assert.equal(railChatsBtn.classList.contains('active'), false);
+
+      // Workspace Media switcher & structured file cards
+      const { openWorkspaceMediaModal } = await import('../frontend/modals/media-modals.js');
+      const mediaBody = makeNode('div');
+      await openWorkspaceMediaModal({
+        workspaceId: 1,
+        workspaceName: 'Команда',
+        workspaces: [{ id: 1, name: 'Команда' }, { id: 2, name: 'Дизайн' }],
+        api: async () => ({
+          counts: { media: 0, files: 1, voice: 0, links: 0 },
+          items: [{
+            kind: 'files',
+            chat_id: 3,
+            chat_title: 'Финансы',
+            message_id: 41,
+            sender_username: 'anna',
+            created_at: '2026-12-25T10:00:00Z',
+            file: { id: 88, filename: 'budget.xlsx', size: 4096 },
+          }],
+        }),
+        fetchFileBlob: async () => new Blob(['x']),
+        thumbUrlCache: new Map(),
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(mediaBody),
+        closeModal: () => {},
+        showToast: () => {},
+        onOpenLightbox: () => {},
+        onJumpToChatMessage: () => {},
+      });
+      const mediaWsSel = mediaBody.querySelector('select');
+      assert.ok(mediaWsSel, 'Workspace media modal should render workspace switcher select');
+      assert.equal(mediaWsSel.querySelectorAll('option').length, 2);
+      const filesTab = mediaBody.querySelectorAll('button').find((b) => b.textContent.startsWith('Файлы'))!;
+      filesTab.click();
+      const fileCard = mediaBody.querySelector('.media-file-card');
+      assert.ok(fileCard, 'Files tab must render .media-file-card');
+      assert.ok(fileCard.querySelector('.tone-sheet'), 'XLSX card must use tone-sheet icon class');
+      const dlBtn = fileCard.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Скачать budget.xlsx');
+      assert.ok(dlBtn, 'File card must include labeled download button');
+
+      // Workspace Wiki switcher, icon cards & document view
+      const { openWorkspaceWikiModal } = await import('../frontend/modals/wiki-modals.js');
+      const wikiBody = makeNode('div');
+      await openWorkspaceWikiModal({
+        workspaceId: 1,
+        workspaceName: 'Команда',
+        api: async (url: string) => {
+          if (url === '/workspaces/1/wiki') {
+            return { pages: [{ id: 10, title: 'Регламент', version: 1, updated_by_name: 'Илья', updated_at: '2026-12-25T10:00:00Z' }] };
+          }
+          if (url === '/workspaces/1/wiki/10') {
+            return { page: { id: 10, title: 'Регламент', content: '**Важно**', version: 1, updated_by_name: 'Илья', updated_at: '2026-12-25T10:00:00Z' } };
+          }
+          return {};
+        },
+        getAuthHeaders: () => ({}),
+        state: { workspaces: [{ id: 1, name: 'Команда' }, { id: 2, name: 'Дизайн' }], chats: [] },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(wikiBody),
+        closeModal: () => {},
+        showToast: () => {},
+        onOpenChat: () => {},
+      });
+      assert.ok(wikiBody.querySelector('.wiki-modal-view'));
+      assert.ok(wikiBody.querySelector('select'));
+      const wikiCard = wikiBody.querySelector('.wiki-page-card')!;
+      assert.ok(wikiCard);
+      wikiCard.click();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(wikiBody.querySelector('.wiki-breadcrumb'));
+      assert.ok(wikiBody.querySelector('.wiki-doc-title'));
+      assert.ok(wikiBody.querySelector('.wiki-content-view'));
+
+      // Profile & settings grouped section headings
+      const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+      const memStore = new Map<string, string>();
+      (globalThis as { localStorage?: unknown }).localStorage = {
+        getItem: (k: string) => memStore.get(k) ?? null,
+        setItem: (k: string, v: string) => { memStore.set(k, v); },
+        removeItem: (k: string) => { memStore.delete(k); },
+      };
+      try {
+        const { openProfileModal } = await import('../frontend/modals/user-modals.js');
+        const profileBody = makeNode('div');
+        await openProfileModal({
+          currentUser: { id: 1, username: 'ilya', role: 'user' },
+          setCurrentUser: () => {},
+          api: async (url: string) => {
+            if (url === '/auth/me') return { id: 1, username: 'ilya', role: 'user', notify_enabled: 1, privacy_online_visible: 1, privacy_show_email: 0 };
+            return { sessions: [] };
+          },
+          fetchAvatarUrl: async () => null,
+          openModal: (_t: string, render: (b: FakeNode) => void) => render(profileBody),
+          closeModal: () => {},
+          showToast: () => {},
+          enableWebPush: async () => {},
+          initSession: () => {},
+          hasAndroidSettings: false,
+          onAndroidSettings: () => {},
+        });
+        const headings = profileBody.querySelectorAll('.modal-section-heading').map((h) => h.textContent);
+        assert.deepEqual(headings, ['Профиль', 'Приватность и уведомления', 'Внешний вид', 'Безопасность и устройства']);
+      } finally {
+        (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+      }
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { innerWidth?: unknown }).innerWidth = prevInnerWidth;
+    }
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /'krug-shell-v\d+'/);
+    assert.ok(swSrc.includes("'/modals/file-cards.js'"));
+  });
+
+  it('stage 7: rail workspace switcher, tasks search/Mine/inline Kanban assign/Wiki link, quick switcher hint, and sw v52', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const makeId = (tag: string, id: string) => {
+        const el = makeNode(tag);
+        el.id = id;
+        doc.body.appendChild(el);
+        return el;
+      };
+      makeId('div', 'main');
+      makeId('aside', 'chatInfoRail');
+      makeId('div', 'chatHeaderTitle');
+      makeId('div', 'chatHeaderMeta');
+      const wsBtn = makeId('button', 'railWorkspaceBtn');
+      const wsDot = makeNode('span');
+      wsDot.id = 'railWorkspaceDot';
+      const wsName = makeNode('span');
+      wsName.id = 'railWorkspaceName';
+      wsBtn.append(wsDot, wsName);
+
+      let openedWorkspaces = 0;
+      const { initChatInfoRail } = await import('../frontend/chat-info-rail.js');
+      initChatInfoRail(doc as unknown as Document, {
+        state: {
+          chats: [],
+          loadedMessages: [],
+          currentChatId: 1,
+          activeWorkspaceId: 2,
+          workspaces: [
+            { id: 1, name: 'Команда', color: '#2563eb' },
+            { id: 2, name: 'Дизайн', color: '#16a34a' },
+          ],
+        },
+        onOpenWorkspaces: () => { openedWorkspaces += 1; },
+      });
+      assert.equal(wsName.textContent, 'Дизайн');
+      assert.equal(wsBtn.classList.contains('is-filtered'), true);
+      assert.equal(wsDot.style.backgroundColor, '#16a34a');
+      wsBtn.click();
+      assert.equal(openedWorkspaces, 1);
+
+      const { openChatTasksModal } = await import('../frontend/modals/task-modals.js');
+      const modalBody = makeNode('div');
+      const putCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+      let wikiOpened = 0;
+      await openChatTasksModal({
+        chatId: 10,
+        state: {
+          currentUser: { id: 1, role: 'user' },
+          currentChatInfo: {
+            my_role: 'member',
+            members: [
+              { user_id: 1, display_name: 'Илья' },
+              { user_id: 2, display_name: 'Андрей' },
+            ],
+          },
+        },
+        api: async (url: string, opts?: { method?: string; body?: string }) => {
+          if (opts?.method === 'PUT') {
+            const body = JSON.parse(opts.body || '{}');
+            putCalls.push({ url, body });
+            return {
+              task: {
+                id: 1,
+                title: 'Подготовить релиз',
+                is_done: 0,
+                assignee_id: body.assignee_id,
+                assignee_name: body.assignee_id === 2 ? 'Андрей' : null,
+                created_by: 1,
+              },
+            };
+          }
+          return {
+            tasks: [
+              { id: 1, title: 'Подготовить релиз', is_done: 0, assignee_id: null, created_by: 1 },
+              { id: 2, title: 'Мои правки UI', is_done: 0, assignee_id: 1, assignee_name: 'Илья', created_by: 1 },
+            ],
+          };
+        },
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(modalBody),
+        showToast: () => {},
+        onOpenWiki: () => { wikiOpened += 1; },
+      });
+
+      const mineBtn = modalBody.querySelectorAll('.tasks-filter-btn').find((b) => b.dataset.filter === 'mine')!;
+      assert.ok(mineBtn, 'Mine filter button must exist');
+      mineBtn.click();
+      const mineTitles = modalBody.querySelectorAll('.task-title').map((el) => el.textContent);
+      assert.deepEqual(mineTitles, ['Мои правки UI']);
+
+      const allBtn = modalBody.querySelectorAll('.tasks-filter-btn').find((b) => b.dataset.filter === 'all')!;
+      allBtn.click();
+
+      const searchInp = modalBody.querySelector('.tasks-search-input')!;
+      assert.ok(searchInp, 'Task search input must exist');
+      searchInp.value = 'релиз';
+      searchInp.dispatch('input');
+      assert.deepEqual(modalBody.querySelectorAll('.task-title').map((el) => el.textContent), ['Подготовить релиз']);
+      searchInp.value = '';
+      searchInp.dispatch('input');
+
+      const kanbanBtn = modalBody.querySelectorAll('.tasks-view-btn').find((b) => b.dataset.view === 'kanban')!;
+      kanbanBtn.click();
+      const newCol = modalBody.querySelectorAll('.kanban-col').find((c) => c.dataset.kanbanCol === 'new')!;
+      const inlineSel = newCol.querySelector('.task-inline-assignee')!;
+      assert.ok(inlineSel, 'Kanban card must render inline assignee selector');
+      inlineSel.value = '2';
+      await inlineSel.dispatch('change');
+      assert.equal(putCalls.length, 1);
+      assert.equal(putCalls[0].url, '/chats/10/tasks/1');
+      assert.equal(putCalls[0].body.assignee_id, 2);
+      const progressCol = modalBody.querySelectorAll('.kanban-col').find((c) => c.dataset.kanbanCol === 'progress')!;
+      assert.equal(
+        progressCol.querySelectorAll('.kanban-card-title').some((el) => el.textContent === 'Подготовить релиз'),
+        true,
+        'Reassigned task must move from Новые to В работе column'
+      );
+
+      const wikiBtn = modalBody.querySelector('.tasks-wiki-btn')!;
+      assert.ok(wikiBtn, 'Tasks modal must include Wiki shortcut button');
+      wikiBtn.click();
+      assert.equal(wikiOpened, 1);
+
+      const { openQuickSwitcherModal } = await import('../frontend/modals/search-help.js');
+      const qsBody = makeNode('div');
+      openQuickSwitcherModal({
+        chats: [{ chat: { id: 1, title: 'Общий', kind: 'group' } }],
+        api: async () => ({ chats: [], messages: [], users: [] }),
+        currentUser: { id: 1 },
+        fetchAvatarUrl: async () => null,
+        openModal: (_t: string, render: (b: FakeNode, onCleanup: (fn: () => void) => void) => void) => render(qsBody, () => {}),
+        closeModal: () => {},
+        onSelectChat: () => {},
+      });
+      const qsStatus = qsBody.children[0].children[1];
+      assert.equal(qsStatus.classList.contains('hidden'), false);
+      assert.match(qsStatus.textContent, /Стрелки/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /'krug-shell-v\d+'/);
+  });
+
+  it('stage 8: hides #swUpdateBanner permanently, formats chat list timestamps/sender, upgrades notifications hub, and bumps sw v53', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: () => {},
+      matchMedia: () => ({ matches: false }),
+      navigator: { standalone: false },
+      location: { reload: () => {} },
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { userAgent: 'Chrome', serviceWorker: { addEventListener: () => {}, register: async () => ({ addEventListener: () => {} }) } },
+      configurable: true,
+    });
+    try {
+      const { initPwaInstall } = await import('../frontend/pwa.js');
+      const updateBanner = makeNode('div');
+      updateBanner.classList.add('hidden');
+      const updateButton = makeNode('button');
+      const dismissButton = makeNode('button');
+      const pwa = initPwaInstall({
+        installButton: makeNode('button'),
+        updateBanner,
+        updateButton,
+        dismissButton,
+        openModal: () => {},
+        showToast: () => {},
+      });
+      pwa.showUpdateBanner({ postMessage: () => {} });
+      assert.equal(updateBanner.classList.contains('hidden'), true, 'showUpdateBanner must keep #swUpdateBanner hidden');
+
+      const cssSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+      assert.match(cssSrc, /#swUpdateBanner\s*\{[^}]*display:\s*none\s*!important;/);
+
+      const { formatChatPreviewTime } = await import('../frontend/format.js');
+      const refNow = new Date(2026, 11, 25, 18, 0, 0);
+      assert.match(formatChatPreviewTime(new Date(2026, 11, 25, 14, 5, 0).toISOString(), refNow), /^\d{2}:\d{2}$/);
+      assert.equal(formatChatPreviewTime(new Date(2026, 11, 24, 12, 0, 0).toISOString(), refNow), 'Вчера');
+      assert.equal(formatChatPreviewTime(new Date(2026, 10, 3, 12, 0, 0).toISOString(), refNow), '03.11');
+
+      const { createChatListRenderer } = await import('../frontend/chat-list.js');
+      const listEl = makeNode('div');
+      const renderChats = createChatListRenderer({
+        documentRef: doc,
+        performanceRef: null,
+        listElement: listEl,
+        getChats: () => [
+          {
+            chat: { id: 10, title: 'Команда', kind: 'group', updated_at: new Date().toISOString() },
+            unread_count: 2,
+            is_pinned: false,
+            muted: true,
+            last_message_preview: { body: 'Релиз готов', sender_username: 'Илья', created_at: new Date().toISOString() },
+          },
+        ],
+        getActiveFolder: () => 'all',
+        getShowArchived: () => 0,
+        getCurrentChatId: () => null,
+        getCurrentUser: () => ({ id: 1 }),
+        localStorageRef: { getItem: () => null },
+        renderMetrics: { chatsMs: 0 },
+        syncDocumentTitleAndUnreadTab: () => {},
+        filterChatsByFolder: (items: unknown[]) => items,
+        createAvatarElement: () => makeNode('div'),
+        fetchAvatarUrl: async () => null,
+        localizeChatKind: () => 'Группа',
+        readChatDraft: () => '',
+        selectChat: () => {},
+        toggleChatPin: async () => {},
+        setButtonIcon: () => {},
+      });
+      renderChats();
+      const row = listEl.querySelector('.chat-item')!;
+      assert.ok(row);
+      assert.equal(row.classList.contains('is-muted'), true);
+      assert.ok(row.querySelector('.chat-item-time'), 'Chat row must render timestamp element');
+      const senderSpan = row.querySelector('.chat-item-sender');
+      assert.ok(senderSpan && senderSpan.textContent === 'Илья: ', 'Chat preview must highlight sender prefix');
+
+      const { openNotificationsModal } = await import('../frontend/modals.js');
+      const notifBody = makeNode('div');
+      const notifPosts: Array<{ url: string; body?: string }> = [];
+      const jumped: Array<[number, number]> = [];
+      let closedCount = 0;
+      await openNotificationsModal({
+        loadNotifications: async () => [
+          { id: 51, type: 'mention', chat_id: 7, message_id: 99, text: 'Вас упомянул @andrey', is_read: 0, created_at: '2026-12-25T10:00:00Z' },
+          { id: 50, type: 'reply', chat_id: 7, message_id: 80, text: 'Ответ в треде', is_read: 1, created_at: '2026-12-24T10:00:00Z' },
+        ],
+        api: async (url: string, opts?: { body?: string }) => {
+          notifPosts.push({ url, body: opts?.body });
+          return { ok: true };
+        },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(notifBody),
+        closeModal: () => { closedCount += 1; },
+        showToast: () => {},
+        onJumpToMessage: async (cid: number, mid: number) => { jumped.push([cid, mid]); },
+      });
+      assert.equal(notifBody.querySelectorAll('.is-unread').length, 1);
+      assert.equal(notifBody.querySelectorAll('.notif-item').length, 2);
+      const jumpBtn = notifBody.querySelector('.notif-jump-btn')!;
+      assert.ok(jumpBtn, 'Notification with chat_id/message_id must show jump button');
+      await jumpBtn.click();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(notifPosts.some((p) => p.url === '/users/me/notifications/read' && p.body === '[51]'), true);
+      assert.equal(closedCount, 1);
+      assert.deepEqual(jumped, [[7, 99]]);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /'krug-shell-v53'/);
+    assert.ok(swSrc.includes("'/modals/notif-modal.js'"));
+  });
 });
+

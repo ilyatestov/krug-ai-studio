@@ -231,7 +231,8 @@ export function openQuickSwitcherModal({
       const query = input.value.trim();
       clearTimeout(debounceTimer);
       if (!query || typeof api !== 'function') {
-        statusLine.classList.add('hidden');
+        statusLine.textContent = 'Стрелки ↑↓ и Enter для перехода · начните ввод для поиска сообщений и людей';
+        statusLine.classList.remove('hidden');
         renderLocalOnly(query);
         return;
       }
@@ -270,7 +271,7 @@ export function openQuickSwitcherModal({
       }
     });
 
-    renderLocalOnly('');
+    runSearch();
     stack.append(input, statusLine, listEl);
     body.appendChild(stack);
     input.focus();

@@ -80,6 +80,26 @@ export function formatDayLabel(iso, now = new Date()) {
   return d.toLocaleDateString('ru-RU', opts);
 }
 
+export function formatChatPreviewTime(iso, now = new Date()) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const key = getMessageDateKey(d);
+  const todayKey = getMessageDateKey(now);
+  if (key && key === todayKey) {
+    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  }
+  const yesterday = new Date(now.getTime());
+  yesterday.setDate(now.getDate() - 1);
+  if (key && key === getMessageDateKey(yesterday)) {
+    return 'Вчера';
+  }
+  if (d.getFullYear() === now.getFullYear()) {
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  }
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
 export function applyMarkdownFormat(text, selStart = 0, selEnd = 0, kind = 'bold') {
   const src = String(text ?? '');
   const start = Math.max(0, Math.min(src.length, Number(selStart) || 0));

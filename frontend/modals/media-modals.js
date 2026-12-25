@@ -1,5 +1,50 @@
-import { formatBytes, formatVoiceDuration, isSafeHttpUrl } from '../format.js';
+import { formatVoiceDuration, isSafeHttpUrl } from '../format.js';
 import { createAvatarElement } from './avatars.js';
+import { buildSharedFileCard } from './file-cards.js';
+
+function renderMediaTileGrid({ list, slides, captionPrefix, thumbUrlCache, fetchFileBlob, closeModal, onOpenLightbox }) {
+  const grid = document.createElement('div');
+  grid.className = 'shared-media-grid';
+  list.forEach((item, idx) => {
+    if (!item.file) return;
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'shared-media-tile';
+    if (captionPrefix) tile.title = `${item.chat_title} · ${item.file.filename || ''}`;
+    tile.setAttribute(
+      'aria-label',
+      captionPrefix ? `${item.file.filename || 'Изображение'} из ${item.chat_title}` : item.file.filename || 'Изображение'
+    );
+    const img = document.createElement('img');
+    img.alt = item.file.filename || '';
+    img.referrerPolicy = 'no-referrer';
+    const showTileFallback = () => {
+      img.style.display = 'none';
+      tile.textContent = 'Нет фото';
+      tile.classList.add('muted-text');
+    };
+    img.addEventListener('error', showTileFallback);
+    const cached = thumbUrlCache.get(item.file.id);
+    if (cached) {
+      img.src = cached;
+    } else {
+      fetchFileBlob(item.file, true)
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          thumbUrlCache.set(item.file.id, url);
+          img.src = url;
+        })
+        .catch(showTileFallback);
+    }
+    tile.appendChild(img);
+    tile.addEventListener('click', () => {
+      closeModal();
+      if (typeof onOpenLightbox === 'function') onOpenLightbox(slides, idx);
+    });
+    grid.appendChild(tile);
+  });
+  return grid;
+}
 
 export async function openSharedMediaModal({
   chatId,
@@ -22,16 +67,14 @@ export async function openSharedMediaModal({
 
     openModal('Материалы чата', (body) => {
       const stack = document.createElement('div');
-      stack.className = 'stack';
+      stack.className = 'stack shared-media-view';
 
       const tabsRow = document.createElement('div');
       tabsRow.className = 'shared-media-tabs';
       tabsRow.setAttribute('role', 'tablist');
 
       const contentBox = document.createElement('div');
-      contentBox.className = 'stack';
-      contentBox.style.maxHeight = '54dvh';
-      contentBox.style.overflowY = 'auto';
+      contentBox.className = 'stack shared-media-scroll';
 
       const tabDefs = [
         ['media', `Медиа (${counts.media || 0})`],
@@ -57,8 +100,6 @@ export async function openSharedMediaModal({
         }
 
         if (activeTab === 'media') {
-          const grid = document.createElement('div');
-          grid.className = 'shared-media-grid';
           const slides = list
             .filter((item) => item.file)
             .map((item) => ({
@@ -66,58 +107,39 @@ export async function openSharedMediaModal({
               messageId: item.message_id,
               caption: item.body || item.file.filename,
             }));
-          list.forEach((item, idx) => {
-            if (!item.file) return;
-            const tile = document.createElement('button');
-            tile.type = 'button';
-            tile.className = 'shared-media-tile';
-            tile.setAttribute('aria-label', item.file.filename || 'Изображение');
-            const img = document.createElement('img');
-            img.alt = item.file.filename || '';
-            img.referrerPolicy = 'no-referrer';
-            const showTileFallback = () => {
-              img.style.display = 'none';
-              tile.textContent = 'Нет фото';
-              tile.classList.add('muted-text');
-            };
-            img.addEventListener('error', showTileFallback);
-            const cached = thumbUrlCache.get(item.file.id);
-            if (cached) {
-              img.src = cached;
-            } else {
-              fetchFileBlob(item.file, true)
-                .then((blob) => {
-                  const url = URL.createObjectURL(blob);
-                  thumbUrlCache.set(item.file.id, url);
-                  img.src = url;
-                })
-                .catch(showTileFallback);
-            }
-            tile.appendChild(img);
-            tile.addEventListener('click', () => {
-              closeModal();
-              if (typeof onOpenLightbox === 'function') {
-                onOpenLightbox(slides, idx);
-              }
-            });
-            grid.appendChild(tile);
-          });
-          contentBox.appendChild(grid);
+          contentBox.appendChild(
+            renderMediaTileGrid({ list, slides, captionPrefix: false, thumbUrlCache, fetchFileBlob, closeModal, onOpenLightbox })
+          );
           return;
         }
 
         for (const item of list) {
+          const metaText = `${item.sender_username || 'Участник'} · ${formatTime(item.created_at)}`;
+          if (item.kind === 'files' && item.file) {
+            contentBox.appendChild(
+              buildSharedFileCard({
+                item,
+                metaText,
+                jumpLabel: 'Перейти',
+                fetchFileBlob,
+                showToast,
+                onJump: () => {
+                  closeModal();
+                  if (typeof onJumpToMessage === 'function') onJumpToMessage(item.message_id);
+                },
+              })
+            );
+            continue;
+          }
+
           const card = document.createElement('div');
           card.className = 'card-item stack';
-
           const top = document.createElement('div');
           top.className = 'row tabular-nums';
-          top.style.justifyContent = 'space-between';
-          top.style.flexWrap = 'wrap';
-          top.style.gap = '6px';
+          Object.assign(top.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
           const meta = document.createElement('span');
           meta.className = 'muted-text';
-          meta.textContent = `${item.sender_username || 'Участник'} · ${formatTime(item.created_at)}`;
+          meta.textContent = metaText;
           const jumpBtn = document.createElement('button');
           jumpBtn.type = 'button';
           jumpBtn.className = 'secondary sm';
@@ -138,29 +160,11 @@ export async function openSharedMediaModal({
             a.textContent = item.link_preview?.title ? `${item.link_preview.title} (${item.url})` : item.url;
             card.appendChild(a);
           } else if (item.kind === 'voice' && item.file) {
-            const info = document.createElement('div');
-            info.className = 'row';
-            info.style.justifyContent = 'space-between';
-            info.style.flexWrap = 'wrap';
-            info.style.gap = '6px';
-            const lbl = document.createElement('span');
+            const lbl = document.createElement('div');
+            lbl.className = 'tabular-nums';
             lbl.textContent = `Голосовое (${formatVoiceDuration(item.voice_duration_sec || 0)})`;
-            const dl = document.createElement('button');
-            dl.type = 'button';
-            dl.className = 'secondary sm';
-            dl.textContent = 'Слушать / Скачать';
-            dl.addEventListener('click', () => {
-              closeModal();
-              if (typeof onJumpToMessage === 'function') onJumpToMessage(item.message_id);
-            });
-            info.append(lbl, dl);
-            card.appendChild(info);
-          } else if (item.file) {
-            const info = document.createElement('div');
-            info.textContent = `${item.file.filename} (${formatBytes(item.file.size)})`;
-            card.appendChild(info);
+            card.appendChild(lbl);
           }
-
           contentBox.appendChild(card);
         }
       };
@@ -192,6 +196,7 @@ export async function openSharedMediaModal({
 export async function openWorkspaceMediaModal({
   workspaceId,
   workspaceName,
+  workspaces = null,
   api,
   fetchFileBlob,
   thumbUrlCache,
@@ -203,6 +208,7 @@ export async function openWorkspaceMediaModal({
   onJumpToChatMessage,
 }) {
   if (!workspaceId) return;
+  let currentWsId = Number(workspaceId);
   let activeTab = 'media';
   let searchQuery = '';
   let allItems = [];
@@ -210,7 +216,7 @@ export async function openWorkspaceMediaModal({
 
   const fetchData = async () => {
     const qParam = searchQuery.trim() ? `&q=${encodeURIComponent(searchQuery.trim())}` : '';
-    const res = await api(`/workspaces/${workspaceId}/media?tab=all&limit=120${qParam}`);
+    const res = await api(`/workspaces/${currentWsId}/media?tab=all&limit=120${qParam}`);
     counts = res?.counts || { media: 0, files: 0, voice: 0, links: 0 };
     allItems = Array.isArray(res?.items) ? res.items : [];
   };
@@ -222,9 +228,32 @@ export async function openWorkspaceMediaModal({
     return;
   }
 
-  openModal(`Материалы: ${workspaceName || `Пространство #${workspaceId}`}`, (body) => {
+  openModal(`Материалы: ${workspaceName || `Пространство #${currentWsId}`}`, (body) => {
     const stack = document.createElement('div');
-    stack.className = 'stack';
+    stack.className = 'stack shared-media-view';
+
+    if (Array.isArray(workspaces) && workspaces.length > 1) {
+      const wsSel = document.createElement('select');
+      wsSel.id = 'mediaWorkspaceSelect';
+      wsSel.setAttribute('aria-label', 'Выбор рабочего пространства');
+      for (const w of workspaces) {
+        const opt = document.createElement('option');
+        opt.value = String(w.id);
+        opt.textContent = `Пространство: ${w.name}`;
+        if (Number(w.id) === currentWsId) opt.selected = true;
+        wsSel.appendChild(opt);
+      }
+      wsSel.addEventListener('change', async () => {
+        currentWsId = Number(wsSel.value);
+        try {
+          await fetchData();
+          if (contentBox.isConnected) renderTab();
+        } catch (err) {
+          showToast(err?.message || 'Не удалось загрузить материалы пространства');
+        }
+      });
+      stack.appendChild(wsSel);
+    }
 
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
@@ -236,9 +265,7 @@ export async function openWorkspaceMediaModal({
     tabsRow.setAttribute('role', 'tablist');
 
     const contentBox = document.createElement('div');
-    contentBox.className = 'stack';
-    contentBox.style.maxHeight = '52dvh';
-    contentBox.style.overflowY = 'auto';
+    contentBox.className = 'stack shared-media-scroll';
 
     const tabBtns = new Map();
     const syncTabLabels = () => {
@@ -270,8 +297,6 @@ export async function openWorkspaceMediaModal({
       }
 
       if (activeTab === 'media') {
-        const grid = document.createElement('div');
-        grid.className = 'shared-media-grid';
         const slides = list
           .filter((item) => item.file)
           .map((item) => ({
@@ -279,66 +304,46 @@ export async function openWorkspaceMediaModal({
             messageId: item.message_id,
             caption: `${item.chat_title} — ${item.body || item.file.filename}`,
           }));
-        list.forEach((item, idx) => {
-          if (!item.file) return;
-          const tile = document.createElement('button');
-          tile.type = 'button';
-          tile.className = 'shared-media-tile';
-          tile.title = `${item.chat_title} · ${item.file.filename || ''}`;
-          tile.setAttribute('aria-label', `${item.file.filename || 'Изображение'} из ${item.chat_title}`);
-          const img = document.createElement('img');
-          img.alt = item.file.filename || '';
-          img.referrerPolicy = 'no-referrer';
-          const showTileFallback = () => {
-            img.style.display = 'none';
-            tile.textContent = 'Нет фото';
-            tile.classList.add('muted-text');
-          };
-          img.addEventListener('error', showTileFallback);
-          const cached = thumbUrlCache.get(item.file.id);
-          if (cached) {
-            img.src = cached;
-          } else {
-            fetchFileBlob(item.file, true)
-              .then((blob) => {
-                const url = URL.createObjectURL(blob);
-                thumbUrlCache.set(item.file.id, url);
-                img.src = url;
-              })
-              .catch(showTileFallback);
-          }
-          tile.appendChild(img);
-          tile.addEventListener('click', () => {
-            closeModal();
-            if (typeof onOpenLightbox === 'function') onOpenLightbox(slides, idx);
-          });
-          grid.appendChild(tile);
-        });
-        contentBox.appendChild(grid);
+        contentBox.appendChild(
+          renderMediaTileGrid({ list, slides, captionPrefix: true, thumbUrlCache, fetchFileBlob, closeModal, onOpenLightbox })
+        );
         return;
       }
 
       for (const item of list) {
+        const metaText = `${item.chat_title} · ${item.sender_username || 'Участник'} · ${formatTime(item.created_at)}`;
+        if (item.kind === 'files' && item.file) {
+          contentBox.appendChild(
+            buildSharedFileCard({
+              item,
+              metaText,
+              jumpLabel: 'К сообщению',
+              fetchFileBlob,
+              showToast,
+              onJump: () => {
+                closeModal();
+                if (typeof onJumpToChatMessage === 'function') onJumpToChatMessage(item.chat_id, item.message_id);
+              },
+            })
+          );
+          continue;
+        }
+
         const card = document.createElement('div');
         card.className = 'card-item stack';
-
         const top = document.createElement('div');
         top.className = 'row tabular-nums';
-        top.style.justifyContent = 'space-between';
-        top.style.flexWrap = 'wrap';
-        top.style.gap = '6px';
+        Object.assign(top.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
         const meta = document.createElement('span');
         meta.className = 'muted-text';
-        meta.textContent = `${item.chat_title} · ${item.sender_username || 'Участник'} · ${formatTime(item.created_at)}`;
+        meta.textContent = metaText;
         const jumpBtn = document.createElement('button');
         jumpBtn.type = 'button';
         jumpBtn.className = 'secondary sm';
         jumpBtn.textContent = 'К сообщению';
         jumpBtn.addEventListener('click', () => {
           closeModal();
-          if (typeof onJumpToChatMessage === 'function') {
-            onJumpToChatMessage(item.chat_id, item.message_id);
-          }
+          if (typeof onJumpToChatMessage === 'function') onJumpToChatMessage(item.chat_id, item.message_id);
         });
         top.append(meta, jumpBtn);
         card.appendChild(top);
@@ -353,12 +358,9 @@ export async function openWorkspaceMediaModal({
           card.appendChild(a);
         } else if (item.kind === 'voice' && item.file) {
           const lbl = document.createElement('div');
+          lbl.className = 'tabular-nums';
           lbl.textContent = `Голосовое (${formatVoiceDuration(item.voice_duration_sec || 0)})`;
           card.appendChild(lbl);
-        } else if (item.file) {
-          const info = document.createElement('div');
-          info.textContent = `${item.file.filename} (${formatBytes(item.file.size)})`;
-          card.appendChild(info);
         }
         contentBox.appendChild(card);
       }
@@ -424,9 +426,7 @@ export function openPinnedMessagesModal({
 
       const head = document.createElement('div');
       head.className = 'row tabular-nums';
-      head.style.justifyContent = 'space-between';
-      head.style.flexWrap = 'wrap';
-      head.style.gap = '6px';
+      Object.assign(head.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
       const who = document.createElement('span');
       who.className = 'muted-text';
       who.textContent = `${p.sender_username || 'Участник'} · ${formatTime(p.created_at)}`;
@@ -506,9 +506,7 @@ export async function openReadersModal({
       for (const r of readers) {
         const card = document.createElement('div');
         card.className = 'card-item row';
-        card.style.justifyContent = 'space-between';
-        card.style.flexWrap = 'wrap';
-        card.style.gap = '6px';
+        Object.assign(card.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
 
         const left = document.createElement('button');
         left.type = 'button';

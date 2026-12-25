@@ -1258,5 +1258,66 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.ok(designDoc.includes('--accent'));
     assert.ok(designDoc.includes('999px'));
   });
-});
 
+  it('task-modals.js Kanban view toggle, release-apk v3 workflow bump, and desktop #profileBtn E2E compatibility', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openChatTasksModal } = await import('../frontend/modals/task-modals.js');
+      const modalBody = makeNode('div');
+      await openChatTasksModal({
+        chatId: 10,
+        state: {
+          currentUser: { id: 1, role: 'user' },
+          currentChatInfo: { members: [{ user_id: 2, display_name: 'Андрей' }], my_role: 'member' },
+        },
+        api: async () => ({
+          tasks: [
+            { id: 1, title: 'Новая задача', is_done: 0, created_by: 1 },
+            { id: 2, title: 'В работе задача', is_done: 0, assignee_id: 2, assignee_name: 'Андрей', created_by: 1 },
+            { id: 3, title: 'Закрытая задача', is_done: 1, created_by: 1 },
+          ],
+        }),
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(modalBody),
+        showToast: () => {},
+      });
+
+      const viewBtns = modalBody.querySelectorAll('.tasks-view-btn');
+      const kanbanBtn = viewBtns.find((b) => b.dataset.view === 'kanban');
+      const listBtn = viewBtns.find((b) => b.dataset.view === 'list');
+      assert.ok(kanbanBtn, 'Kanban view toggle button must exist');
+      assert.ok(listBtn, 'List view toggle button must exist');
+      assert.equal(kanbanBtn.getAttribute('aria-pressed'), 'false');
+
+      await kanbanBtn.dispatch('click');
+      assert.equal(kanbanBtn.getAttribute('aria-pressed'), 'true');
+
+      const board = modalBody.querySelector('.tasks-kanban');
+      assert.ok(board, 'Kanban board must render after clicking Kanban toggle');
+      const cols = modalBody.querySelectorAll('.kanban-col');
+      assert.equal(cols.length, 3);
+      const colHasTitle = (key: string, title: string) => {
+        const col = cols.find((c) => c.dataset.kanbanCol === key);
+        return Boolean(col?.querySelectorAll('.kanban-card-title').some((el) => el.textContent === title));
+      };
+      assert.equal(colHasTitle('new', 'Новая задача'), true);
+      assert.equal(colHasTitle('progress', 'В работе задача'), true);
+      assert.equal(colHasTitle('done', 'Закрытая задача'), true);
+
+      await listBtn.dispatch('click');
+      assert.ok(modalBody.querySelector('.tasks-list'), 'Switching back must restore list view');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    const wf = fs.readFileSync(path.join(path.dirname(FRONTEND_DIR), '.github/workflows/release-apk.yml'), 'utf8');
+    assert.match(wf, /softprops\/action-gh-release@v3/);
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(
+      !/body:has\(#app\[style\*="flex"\]\)\s*#sidebarNav\s*#profileBtn\s*\{\s*display:\s*none/s.test(css),
+      '#profileBtn must remain visible on desktop >= 1040px so E2E profile/2FA flow passes'
+    );
+  });
+});

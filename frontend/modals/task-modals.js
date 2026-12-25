@@ -28,6 +28,10 @@ export async function openChatTasksModal({
 
   let tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
   let activeFilter = 'all';
+  let viewMode = 'list';
+  try {
+    if (globalThis.localStorage?.getItem('krug_tasks_view') === 'kanban') viewMode = 'kanban';
+  } catch {}
 
   openModal('Задачи и чек-лист чата', (body) => {
     const view = document.createElement('div');
@@ -87,6 +91,9 @@ export async function openChatTasksModal({
     metaRow.append(assigneeSelect, dueInput, addBtn);
     form.append(titleInput, metaRow);
 
+    const toolbar = document.createElement('div');
+    toolbar.className = 'tasks-toolbar';
+
     const filtersRow = document.createElement('div');
     filtersRow.className = 'tasks-filters';
     filtersRow.setAttribute('role', 'group');
@@ -115,6 +122,37 @@ export async function openChatTasksModal({
       return btn;
     });
 
+    const viewSwitch = document.createElement('div');
+    viewSwitch.className = 'tasks-view-switch';
+    viewSwitch.setAttribute('role', 'group');
+    viewSwitch.setAttribute('aria-label', 'Режим отображения задач');
+    const viewButtons = [
+      { key: 'list', label: 'Список' },
+      { key: 'kanban', label: 'Канбан' },
+    ].map((v) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `secondary sm tasks-view-btn${v.key === viewMode ? ' active' : ''}`;
+      btn.dataset.view = v.key;
+      btn.setAttribute('aria-pressed', v.key === viewMode ? 'true' : 'false');
+      btn.textContent = v.label;
+      btn.addEventListener('click', () => {
+        viewMode = v.key;
+        try {
+          globalThis.localStorage?.setItem('krug_tasks_view', viewMode);
+        } catch {}
+        viewButtons.forEach((b) => {
+          const isActive = b.dataset.view === viewMode;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
+        renderList();
+      });
+      viewSwitch.appendChild(btn);
+      return btn;
+    });
+    toolbar.append(filtersRow, viewSwitch);
+
     const listWrap = document.createElement('div');
     listWrap.id = 'tasksList';
     listWrap.className = 'tasks-list';
@@ -126,6 +164,155 @@ export async function openChatTasksModal({
       progressBar.style.width = total > 0 ? `${Math.round((done / total) * 100)}%` : '0%';
     };
 
+    const canDeleteTask = (task) =>
+      Boolean(state.currentUser && task.created_by === state.currentUser.id) ||
+      Boolean(state.currentChatInfo && ['owner', 'admin'].includes(state.currentChatInfo.my_role)) ||
+      Boolean(state.currentUser && ['admin', 'moderator'].includes(state.currentUser.role));
+
+    const toggleTaskDone = async (task, chk) => {
+      chk.disabled = true;
+      try {
+        const res = await api(`/chats/${chatId}/tasks/${task.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ is_done: chk.checked ? 1 : 0 }),
+        });
+        if (res?.task) {
+          tasks = tasks.map((item) => (item.id === task.id ? res.task : item));
+        }
+        tasks.sort((a, b) => (a.is_done !== b.is_done ? a.is_done - b.is_done : b.id - a.id));
+        renderList();
+      } catch (err) {
+        chk.checked = Boolean(task.is_done);
+        chk.disabled = false;
+        showToast(err?.message || 'Не удалось обновить задачу');
+      }
+    };
+
+    const buildDeleteButton = (task) => {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'secondary sm task-del-btn';
+      delBtn.setAttribute('aria-label', 'Удалить задачу');
+      delBtn.title = 'Удалить задачу';
+      setButtonIcon(delBtn, 'trash', '', 13);
+      wireInlineConfirm(
+        delBtn,
+        null,
+        'Удалить?',
+        async () => {
+          try {
+            await api(`/chats/${chatId}/tasks/${task.id}`, { method: 'DELETE' });
+            tasks = tasks.filter((item) => item.id !== task.id);
+            renderList();
+          } catch (err) {
+            showToast(err?.message || 'Не удалось удалить задачу');
+            return false;
+          }
+        },
+        { onReset: (b) => setButtonIcon(b, 'trash', '', 13) }
+      );
+      return delBtn;
+    };
+
+    const renderKanban = (filtered) => {
+      listWrap.className = 'tasks-kanban';
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const cols = [
+        { key: 'new', title: 'Новые', tone: 'dot-new', items: [] },
+        { key: 'progress', title: 'В работе', tone: 'dot-progress', items: [] },
+        { key: 'done', title: 'Готово', tone: 'dot-done', items: [] },
+      ];
+      for (const t of filtered) {
+        if (t.is_done) cols[2].items.push(t);
+        else if (t.assignee_id || t.assignee_name) cols[1].items.push(t);
+        else cols[0].items.push(t);
+      }
+
+      for (const col of cols) {
+        if (activeFilter === 'open' && col.key === 'done') continue;
+        if (activeFilter === 'done' && col.key !== 'done') continue;
+
+        const colEl = document.createElement('section');
+        colEl.className = 'kanban-col';
+        colEl.dataset.kanbanCol = col.key;
+
+        const head = document.createElement('div');
+        head.className = 'kanban-col-head';
+        const dot = document.createElement('span');
+        dot.className = `kanban-dot ${col.tone}`;
+        dot.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.className = 'kanban-col-title';
+        name.textContent = col.title;
+        const cnt = document.createElement('span');
+        cnt.className = 'kanban-col-count tabular-nums';
+        cnt.textContent = String(col.items.length);
+        head.append(dot, name, cnt);
+        colEl.appendChild(head);
+
+        const stack = document.createElement('div');
+        stack.className = 'kanban-col-cards';
+
+        if (col.items.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'kanban-empty muted-text';
+          empty.textContent = 'Пусто';
+          stack.appendChild(empty);
+        } else {
+          for (const task of col.items) {
+            const card = document.createElement('article');
+            card.className = `kanban-card${task.is_done ? ' is-done' : ''}`;
+            card.dataset.taskId = String(task.id);
+
+            const top = document.createElement('label');
+            top.className = 'kanban-card-top';
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.className = 'task-checkbox';
+            chk.checked = Boolean(task.is_done);
+            chk.setAttribute('aria-label', `Отметить задачу: ${task.title}`);
+            chk.addEventListener('change', () => void toggleTaskDone(task, chk));
+
+            const titleEl = document.createElement('span');
+            titleEl.className = 'kanban-card-title';
+            titleEl.textContent = task.title;
+            top.append(chk, titleEl);
+            card.appendChild(top);
+
+            const foot = document.createElement('div');
+            foot.className = 'kanban-card-foot';
+            if (task.assignee_name) {
+              const badge = document.createElement('span');
+              badge.className = 'kanban-pill';
+              badge.textContent = task.assignee_name;
+              foot.appendChild(badge);
+            }
+            if (task.due_date) {
+              const due = document.createElement('span');
+              const d = new Date(task.due_date);
+              const valid = !Number.isNaN(d.getTime());
+              const dueIso = valid ? d.toISOString().slice(0, 10) : String(task.due_date);
+              const isOverdue = !task.is_done && dueIso < todayIso;
+              due.className = `kanban-due tabular-nums${isOverdue ? ' is-overdue' : ''}`;
+              due.textContent = valid
+                ? `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`
+                : String(task.due_date);
+              foot.appendChild(due);
+            }
+            if (canDeleteTask(task)) {
+              const spacer = document.createElement('span');
+              spacer.className = 'kanban-spacer';
+              foot.append(spacer, buildDeleteButton(task));
+            }
+            if (foot.children.length > 0) card.appendChild(foot);
+            stack.appendChild(card);
+          }
+        }
+        colEl.appendChild(stack);
+        listWrap.appendChild(colEl);
+      }
+    };
+
     const renderList = () => {
       updateProgress();
       listWrap.innerHTML = '';
@@ -134,6 +321,12 @@ export async function openChatTasksModal({
         if (activeFilter === 'done') return Boolean(t.is_done);
         return true;
       });
+      if (viewMode === 'kanban') {
+        renderKanban(filtered);
+        return;
+      }
+
+      listWrap.className = 'tasks-list';
       if (filtered.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'muted-text tasks-empty-hint';
@@ -156,24 +349,7 @@ export async function openChatTasksModal({
         chk.className = 'task-checkbox';
         chk.checked = Boolean(task.is_done);
         chk.setAttribute('aria-label', `Отметить задачу: ${task.title}`);
-        chk.addEventListener('change', async () => {
-          chk.disabled = true;
-          try {
-            const res = await api(`/chats/${chatId}/tasks/${task.id}`, {
-              method: 'PUT',
-              body: JSON.stringify({ is_done: chk.checked ? 1 : 0 }),
-            });
-            if (res?.task) {
-              tasks = tasks.map((item) => (item.id === task.id ? res.task : item));
-            }
-            tasks.sort((a, b) => (a.is_done !== b.is_done ? a.is_done - b.is_done : b.id - a.id));
-            renderList();
-          } catch (err) {
-            chk.checked = Boolean(task.is_done);
-            chk.disabled = false;
-            showToast(err?.message || 'Не удалось обновить задачу');
-          }
-        });
+        chk.addEventListener('change', () => void toggleTaskDone(task, chk));
 
         const textWrap = document.createElement('div');
         textWrap.className = 'task-text-wrap';
@@ -195,37 +371,7 @@ export async function openChatTasksModal({
 
         label.append(chk, textWrap);
         row.appendChild(label);
-
-        const canDelete =
-          Boolean(state.currentUser && task.created_by === state.currentUser.id) ||
-          Boolean(state.currentChatInfo && ['owner', 'admin'].includes(state.currentChatInfo.my_role)) ||
-          Boolean(state.currentUser && ['admin', 'moderator'].includes(state.currentUser.role));
-        if (canDelete) {
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'secondary sm task-del-btn';
-          delBtn.setAttribute('aria-label', 'Удалить задачу');
-          delBtn.title = 'Удалить задачу';
-          setButtonIcon(delBtn, 'trash', '', 13);
-          wireInlineConfirm(
-            delBtn,
-            null,
-            'Удалить?',
-            async () => {
-              try {
-                await api(`/chats/${chatId}/tasks/${task.id}`, { method: 'DELETE' });
-                tasks = tasks.filter((item) => item.id !== task.id);
-                renderList();
-              } catch (err) {
-                showToast(err?.message || 'Не удалось удалить задачу');
-                return false;
-              }
-            },
-            { onReset: (b) => setButtonIcon(b, 'trash', '', 13) }
-          );
-          row.appendChild(delBtn);
-        }
-
+        if (canDeleteTask(task)) row.appendChild(buildDeleteButton(task));
         listWrap.appendChild(row);
       }
     };
@@ -279,7 +425,7 @@ export async function openChatTasksModal({
     };
 
     renderList();
-    view.append(progressWrap, form, filtersRow, listWrap);
+    view.append(progressWrap, form, toolbar, listWrap);
     body.appendChild(view);
 
     state.activeTasks = {

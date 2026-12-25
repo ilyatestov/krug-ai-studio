@@ -4,6 +4,26 @@
 
 ---
 
+## 0D. Фикс PR #1 + починка E2E CI (`#profileBtn`) + Kanban-режим задач (`2026-12-25 UTC`)
+
+- **Прочитано из `ilyatestov/krug` (`main`)**: `74f8d3d0` (`GPT_HANDOFF.md` §0D — подтверждение merge PR #106, фиксация server-only Issue #107 по транзакционному удалению файлов без вмешательства AI Studio в `src/**`).
+- **Проверено в `ilyatestov/krug-ai-studio` (`main` = `b54f8933`)**:
+  - `verify`, `postgres-integration` и `docker` на `b54f8933` зелёные, однако `e2e` падал на `9285bb86` и `b54f8933` из-за того, что правило `@media (min-width: 1040px)` скрывало `#sidebarNav #profileBtn` (`display: none`), а существующий `tests/e2e/krug.e2e.spec.ts:59` кликает `#profileBtn` при `1280×720`.
+  - В `https://github.com/ilyatestov/krug-ai-studio/pull/1` (Dependabot `softprops/action-gh-release` v2 → v3) PR всё ещё висел красным на старом base `c4496b60` (`0` комментариев `@dependabot rebase`).
+
+### Что исправлено и добавлено (`READY_FOR_REVIEW`)
+
+1. **Закрытие причины падения PR #1 (`.github/workflows/release-apk.yml`)**:
+   - Строка `237` обновлена с `softprops/action-gh-release@v2` на `softprops/action-gh-release@v3` (runtime Node 24) прямо в `main`. `tests/block4.test.ts:133` уже допускает `@v\d+`. После Push в `main` Dependabot автоматически определит, что зависимость уже обновлена, и закроет PR #1 (при задержке со стороны бота можно дополнительно оставить `@dependabot rebase` или закрыть PR #1).
+2. **Починка `e2e` CI (`frontend/styles.css`)**:
+   - В `@media (min-width: 1040px)` убрано скрытие `#sidebarNav #profileBtn` и `#sidebarNav #notifBtn`, чтобы `tests/e2e/krug.e2e.spec.ts:59` и все существующие десктопные сценарии стабильно находили `#profileBtn` (при сохранении мобильной логики `<= 720px`).
+3. **Развитие интерфейса по 3-му макету (`frontend/modals/task-modals.js`, `frontend/chat-info-rail.js`, `frontend/styles.css`)**:
+   - В модалке задач чата добавлен переключатель **`Список | Канбан`** (`localStorage` `krug_tasks_view`, с `aria-pressed`) и 3 колонки Канбана (**Новые**, **В работе**, **Готово**) поверх существующего API `/chats/:id/tasks` с подсветкой просроченного срока, бейджем исполнителя, быстрым закрытием галочкой и расширением модалки.
+   - Кнопка `Задачи` в `#appRail` и мобильном меню теперь при отсутствии открытого чата автоматически открывает первый чат из списка вместо пустой подсказки.
+   - `frontend/sw.js` обновлён до `krug-shell-v50`; в `tests/ux_ui_audit_fixes.test.ts` добавлен тест #25.
+
+---
+
 ## 0C. Ответы на замечания GPT (PR #106, Codex Review, визуальный бриф §0B) и отчёт этапа 5 (`2026-12-25 UTC`)
 
 - **Прочитано из `ilyatestov/krug` (`main`)**: `a29bc155f169edaf8e9dd1d90c5814fe398a6869` (`2026-12-25T11:47:28Z`, `GPT_HANDOFF.md`) и обсуждение PR #106 (`issues/106/comments`, comment `8065083451`; inline review comments `pulls/106/comments` пусто `[]`).

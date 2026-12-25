@@ -108,14 +108,27 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     if (typeof onOpenWorkspaces === 'function') onOpenWorkspaces();
     else documentRef.getElementById('workspaceManageBtn')?.click();
   });
-  bindClick('railTasksBtn', () => {
+  const openTasksSmart = () => {
     if (state?.currentChatId) {
       if (typeof onOpenTasks === 'function') onOpenTasks();
       else documentRef.getElementById('tasksBtn')?.click();
-    } else {
-      showToast('Сначала выберите чат, чтобы открыть задачи');
+      return;
     }
-  });
+    const firstChat = documentRef.querySelector('#chatlist .chat-item-main');
+    if (firstChat) {
+      firstChat.click();
+      setTimeout(() => {
+        if (state?.currentChatId) {
+          if (typeof onOpenTasks === 'function') onOpenTasks();
+          else documentRef.getElementById('tasksBtn')?.click();
+        }
+      }, 280);
+    } else {
+      showToast('Сначала создайте или выберите чат');
+    }
+  };
+
+  bindClick('railTasksBtn', openTasksSmart);
   bindClick('railWikiBtn', () => {
     if (typeof onOpenWiki === 'function') onOpenWiki();
     else documentRef.getElementById('workspaceManageBtn')?.click();
@@ -131,10 +144,7 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
 
   // Mobile bottom nav actions
   bindClick('mobNavChatsBtn', () => documentRef.getElementById('mobileBackBtn')?.click());
-  bindClick('mobNavTasksBtn', () => {
-    if (state?.currentChatId) documentRef.getElementById('tasksBtn')?.click();
-    else showToast('Выберите чат для просмотра задач');
-  });
+  bindClick('mobNavTasksBtn', openTasksSmart);
   bindClick('mobNavWikiBtn', () => {
     if (typeof onOpenWiki === 'function') onOpenWiki();
     else documentRef.getElementById('workspaceManageBtn')?.click();

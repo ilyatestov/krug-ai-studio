@@ -368,3 +368,25 @@ export function wireInlineConfirm(btn, idleText, confirmText, onConfirm, options
   return { reset };
 }
 
+export function isAccessDeniedError(err) {
+  return Boolean(err && (err.status === 403 || err.status === 404));
+}
+
+export function buildAccessNoticeCard(message, { actionLabel, onAction } = {}) {
+  const card = document.createElement('div');
+  card.className = 'card-item stack';
+  card.setAttribute('role', 'alert');
+  const text = document.createElement('div');
+  text.className = 'muted-text';
+  text.textContent = message || 'Доступ к разделу отозван или объект недоступен.';
+  card.appendChild(text);
+  if (actionLabel && typeof onAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary sm';
+    btn.textContent = actionLabel;
+    btn.addEventListener('click', onAction);
+    card.appendChild(btn);
+  }
+  return card;
+}

@@ -1,6 +1,6 @@
 import { renderSafeMarkdownHtml } from '../format.js';
 import { createIcon } from '../icons.js';
-import { wireInlineConfirm } from '../ui.js';
+import { buildAccessNoticeCard, isAccessDeniedError, wireInlineConfirm } from '../ui.js';
 
 function buildHierarchyList(pages) {
   const byParent = new Map();
@@ -53,7 +53,7 @@ export async function openWorkspaceWikiModal({
         headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : {},
         credentials: 'same-origin',
       });
-      if (!res.ok) throw new Error('Не удалось экспортировать Wiki');
+      if (!res.ok) throw new Error(res.status === 403 ? 'Нет доступа к этому рабочему пространству' : 'Не удалось экспортировать Wiki');
       const blob = await res.blob();
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -79,6 +79,15 @@ export async function openWorkspaceWikiModal({
     const root = document.createElement('div');
     root.className = 'stack wiki-modal-view';
 
+    const renderAccessRevoked = (err) => {
+      pages = [];
+      activePage = null;
+      const msg = err?.message || 'Нет доступа к базе знаний этого пространства.';
+      root.innerHTML = '';
+      root.appendChild(buildAccessNoticeCard(msg, { actionLabel: 'Закрыть', onAction: closeModal }));
+      showToast(msg);
+    };
+
     const renderList = () => {
       root.innerHTML = '';
 
@@ -95,6 +104,8 @@ export async function openWorkspaceWikiModal({
           wsSel.appendChild(opt);
         }
         wsSel.addEventListener('change', async () => {
+          const prevId = currentWsId;
+          const prevName = currentWsName;
           const nextId = Number(wsSel.value);
           const found = workspaces.find((w) => Number(w.id) === nextId);
           currentWsId = nextId;
@@ -103,6 +114,9 @@ export async function openWorkspaceWikiModal({
             await loadPages();
             renderList();
           } catch (err) {
+            currentWsId = prevId;
+            currentWsName = prevName;
+            wsSel.value = String(prevId);
             showToast(err?.message || 'Не удалось загрузить базу знаний');
           }
         });
@@ -126,6 +140,7 @@ export async function openWorkspaceWikiModal({
           await loadPages();
           renderList();
         } catch (err) {
+          if (isAccessDeniedError(err)) return renderAccessRevoked(err);
           showToast(err?.message || 'Ошибка поиска');
           searchBtn.disabled = false;
         }
@@ -207,6 +222,7 @@ export async function openWorkspaceWikiModal({
             if (activePage) renderView(activePage);
             else card.disabled = false;
           } catch (err) {
+            if (isAccessDeniedError(err)) return renderAccessRevoked(err);
             showToast(err?.message || 'Не удалось открыть страницу');
             card.disabled = false;
           }
@@ -232,6 +248,7 @@ export async function openWorkspaceWikiModal({
           await loadPages();
           renderList();
         } catch (err) {
+          if (isAccessDeniedError(err)) return renderAccessRevoked(err);
           showToast(err?.message || 'Не удалось загрузить список страниц');
           backBtn.disabled = false;
         }
@@ -271,6 +288,7 @@ export async function openWorkspaceWikiModal({
           renderList();
           return true;
         } catch (err) {
+          if (isAccessDeniedError(err)) { renderAccessRevoked(err); return true; }
           showToast(err?.message || 'Не удалось удалить страницу');
           return false;
         }
@@ -384,6 +402,7 @@ export async function openWorkspaceWikiModal({
           root.appendChild(row);
         }
       } catch (err) {
+        if (isAccessDeniedError(err)) return renderAccessRevoked(err);
         const errCard = document.createElement('div');
         errCard.className = 'card-item stack';
         const errText = document.createElement('div');
@@ -410,10 +429,10 @@ export async function openWorkspaceWikiModal({
         return lbl;
       };
 
-      const titleId = `wikiTitle-${workspaceId}`;
-      const parentId = `wikiParent-${workspaceId}`;
-      const contentId = `wikiContent-${workspaceId}`;
-      const chatsId = `wikiChats-${workspaceId}`;
+      const titleId = `wikiTitle-${currentWsId}`;
+      const parentId = `wikiParent-${currentWsId}`;
+      const contentId = `wikiContent-${currentWsId}`;
+      const chatsId = `wikiChats-${currentWsId}`;
 
       const titleInput = document.createElement('input');
       titleInput.id = titleId;
@@ -509,6 +528,7 @@ export async function openWorkspaceWikiModal({
           if (activePage) renderView(activePage);
           else renderList();
         } catch (err) {
+          if (isAccessDeniedError(err)) return renderAccessRevoked(err);
           showToast(err?.message || 'Ошибка сохранения');
           saveBtn.disabled = false;
         }

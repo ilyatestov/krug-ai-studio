@@ -48,7 +48,7 @@
   - `>= 1220px` / `1440px`: полноценный 4-колоночный desktop-макет: левый тёмно-синий рельс `#appRail` (`196px`, активная вкладка с `aria-current="page"`), список чатов (`clamp(268px, 26vw, 316px)`), область диалога и правая панель `#chatInfoRail` («Информация о чате», `268px`).
   - `1040px–1219px`: `#appRail` остаётся закреплённым, а `#chatInfoRail` переходит в выдвижной slide-over drawer справа с затемнением `#infoRailBackdrop`, открывается кнопкой `#infoRailOpenBtn` и закрывается по клику на фон, кнопке закрытия, `Escape` или открытию модального окна.
   - `<= 1039px` (планшет `721px–900px`): `#appRail` скрыт (используется нижняя панель `#sidebarNav`); `#chatHeader` переносится на 2 строки, чтобы метаданные участников не обрезались; `#chatInfoRail` открывается как slide-over drawer.
-  - `<= 720px` (мобильный `390×844` / `430×932`): переключение список ↔ переписка, `#sidebarTabs` в сетке `3×2`, нижняя навигация `#mobileBottomNav`, нижний sheet для модалок (`border-radius: 20px 20px 0 0` + ручка `#modalCard::before`), touch-цели `>= 44×44px`. Широкие модалки (`.wiki-modal-view`, `.shared-media-view`, Канбан) расширяются до `760px` на desktop.
+  - `<= 720px` (мобильный `390×844` / `430×932`): переключение список ↔ переписка, `#sidebarTabs` в сетке `3×2`, нижняя навигация `#mobileBottomNav`, нижний sheet для модалок (`border-radius: 20px 20px 0 0` + ручка `#modalCard::before`), touch-цели `>= 44×44px`. Широкие модалки (`.wiki-modal-view`, `.shared-media-view`, Канбан) расширяются до `760px` на desktop; средние (`.ws-modal-view`, `.thread-view`, `.notif-modal-view`) — до `640px`.
   - `<= 480px`: `.shared-media-tabs` перестраивается в сетку `2×2` без горизонтальной обрезки вкладок.
   - `<= 400px` (`360×740`): `#formatToolbar` переносится на 2 строки без горизонтальной обрезки `#scheduleBtn`; на `<= 420px` кнопки `#chatHeaderActions` также разрешают перенос.
 
@@ -60,14 +60,14 @@
 | --- | --- | --- |
 | Авторизация | `index.html`, `auth-ui.js` | Split-hero `#auth` с тёмно-синей бренд-панелью, полями входа/2FA, OAuth, подвалом |
 | Оболочка и панель чата | `chat-info-rail.js`, `icons.js` | Левый рельс `#appRail` с кнопкой активного пространства `#railWorkspaceBtn` и синхронизацией активной вкладки (`aria-current="page"`), правый `#chatInfoRail` и адаптивный drawer `< 1220px`, `#mobileBottomNav` |
-| Список чатов | `chat-list.js`, `chat-header.js` | Поиск, 6 вкладок папок (`role="tab"`), «Избранное», выбор пространства, нижняя панель `#sidebarNav` |
+| Список чатов | `chat-list.js`, `format-chats.js`, `chat-header.js` | Поиск, 6 вкладок папок (`role="tab"`), «Избранное», выбор пространства, время последнего сообщения (`.chat-item-time.tabular-nums`), выделение отправителя (`.chat-item-sender`), состояние `.is-muted`, кнопка закрепления по hover, нижняя панель `#sidebarNav` |
 | Переписка | `feed.js`, `message-window.js`, `message-item.js`, `composer.js`, `format-markdown.js` | Группировка сообщений, ответы, реакции, опросы, треды, голос (`voice.js`), карточки файлов (`.msg-file-btn`) с цветовыми тонами (`tone-doc`/`tone-sheet`/`tone-img`/`tone-archive`/`tone-media`), композер |
 | Медиа, файлы и Lightbox | `lightbox.js`, `modals/media-modals.js`, `modals/file-cards.js` | Единый обзор «Материалы» (Фото / Файлы / Голосовые / Ссылки) с переключателем рабочих пространств, карточками файлов `.media-file-card` и прямым скачиванием |
 | Участники и профиль | `modals/chat-manage.js`, `modals/user-modals.js` | Карточка профиля и настройки с группировкой (`.modal-section-heading`), роли, приглашения, добавление/удаление |
 | Рабочие пространства, задачи и Wiki | `modals/workspace-modals.js`, `modals/task-modals.js`, `modals/wiki-modals.js`, `modals/org-modals.js` | Переключатели «Список \| Канбан» в задачах, поиск `#taskSearchInput`, фильтр «Мои», быстрое назначение исполнителя (`.task-inline-assignee`) и переход в Wiki (`#tasksOpenWikiBtn`); «База знаний» с выбором пространства, карточками разделов, хлебными крошками (`.wiki-breadcrumb`) и безопасным рендерингом Markdown |
 | Поиск и справка | `modals/search-help.js` | Быстрый переход `Ctrl+K` с клавиатурной подсказкой, фильтры внутри чата, горячие клавиши |
 | Звонки | `calls.js`, `calls-ui.js`, `calls-quality.js` | Баннер входящего звонка, карточка активного звонка |
-| Уведомления, офлайн и PWA | `ui.js`, `offline.js`, `draft-sync.js`, `pwa.js`, `sw.js` | Toast (`toast-ok` / `toast-err`), офлайн-баннер, баннер обновления SW |
+| Уведомления, офлайн и PWA | `modals/notif-modal.js`, `ui.js`, `offline.js`, `draft-sync.js`, `pwa.js`, `sw.js` | Центр уведомлений (`Новых: X · всего: Y`, переход к сообщению с отметкой прочтения), toast (`toast-ok` / `toast-err`), офлайн-баннер, скрытый `#swUpdateBanner` (без всплывающего окна обновления в углу) |
 | E2EE, боты, AI, админка | `modals/e2ee-modals.js`, `modals/bot-modals.js`, `modals/ai-modals.js`, `modals/admin-modals.js` | Копирование токенов/фраз, журналы доставок, RBAC |
 
 ---
@@ -76,6 +76,6 @@
 
 - **Загрузка:** `.messages-loading` со спиннером, `role="status"` и `aria-busy` на `#messages`.
 - **Пустые состояния:** `.messages-empty` с иконкой, заголовком и подсказкой; пустые сообщения в списке чатов, задачах, архиве и поиске.
-- **Ошибки:** карточки ошибок с кнопкой «Повторить» (`loadChats`, доставки вебхуков, история Wiki), `role="alert"` в формах, `.lightbox-error`, `.msg-thumb-fallback`.
+- **Ошибки и отзыв доступа:** карточки ошибок с кнопкой «Повторить» (`loadChats`, доставки вебхуков, история Wiki), `role="alert"` в формах и карточке отзыва доступа (`isAccessDeniedError` / `buildAccessNoticeCard` в `ui.js` для `403`/`404` в Wiki и пространствах), `.lightbox-error`, `.msg-thumb-fallback`.
 - **Уведомления (toast):** `role="status" aria-live="polite"`, дедупликация; на desktop — левый нижний угол (не перекрывает шапку чата), на мобильном — над нижней панелью. Тоны: акцентный, `.toast-ok` (зелёный), `.toast-err` (красный).
 - **Доступность:** `focus-visible` обводка, `trapFocusInContainer` и восстановление фокуса в модалках, `aria-hidden` на неактивных слоях, `aria-current="true"` на активном чате, `aria-pressed` на фильтрах/цветах, `prefers-reduced-motion: reduce`.

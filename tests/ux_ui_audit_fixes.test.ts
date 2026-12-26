@@ -1786,8 +1786,121 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
 
     const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
-    assert.match(swSrc, /'krug-shell-v53'/);
+    assert.match(swSrc, /'krug-shell-v\d+'/);
     assert.ok(swSrc.includes("'/modals/notif-modal.js'"));
   });
+
+  it('stage 9: rolls back failed #wikiWorkspaceSelect switch, clears stale Wiki/workspace views on 403, and bumps sw v54', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { window?: unknown }).window = { addEventListener: () => {} };
+    try {
+      const { openWorkspaceWikiModal } = await import('../frontend/modals/wiki-modals.js');
+      const wikiBody = makeNode('div');
+      const toasts: string[] = [];
+      let closed = 0;
+      await openWorkspaceWikiModal({
+        workspaceId: 1,
+        workspaceName: 'Основное',
+        state: {
+          workspaces: [
+            { id: 1, name: 'Основное' },
+            { id: 2, name: 'Закрытое' },
+          ],
+          chats: [],
+        },
+        api: async (url: string) => {
+          if (url === '/workspaces/1/wiki') {
+            return { pages: [{ id: 10, title: 'Регламент', version: 1, updated_at: '2026-12-26T00:00:00Z' }] };
+          }
+          if (url === '/workspaces/2/wiki') {
+            const err = new Error('Нет доступа к пространству') as Error & { status?: number };
+            err.status = 403;
+            throw err;
+          }
+          if (url === '/workspaces/1/wiki/10') {
+            const err = new Error('Доступ к Wiki отозван') as Error & { status?: number };
+            err.status = 403;
+            throw err;
+          }
+          return {};
+        },
+        getAuthHeaders: () => ({}),
+        formatTime: () => '12:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(wikiBody),
+        closeModal: () => { closed += 1; },
+        showToast: (m: string) => toasts.push(m),
+        onOpenChat: () => {},
+      });
+
+      const wsSel = wikiBody.querySelectorAll('select').find((el) => el.id === 'wikiWorkspaceSelect')!;
+      assert.ok(wsSel);
+      wsSel.value = '2';
+      await wsSel.dispatch('change');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(wsSel.value, '1', 'Failed #wikiWorkspaceSelect switch must revert to previous workspace');
+      assert.equal(wikiBody.querySelectorAll('.wiki-page-card').length, 1, 'Previous Wiki list must remain intact after failed switch');
+
+      const pageCard = wikiBody.querySelector('.wiki-page-card')!;
+      await pageCard.click();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(wikiBody.querySelectorAll('.wiki-page-card').length, 0, '403 on page open must clear stale Wiki pages');
+      const alertCard = wikiBody.querySelectorAll('.card-item').find((el) => el.getAttribute('role') === 'alert');
+      assert.ok(alertCard, '403 on Wiki must show role="alert" notice card');
+      const closeBtn = alertCard.querySelector('button')!;
+      await closeBtn.click();
+      assert.equal(closed, 1);
+
+      const { openWorkspacesModal } = await import('../frontend/modals/workspace-modals.js');
+      const wsBody = makeNode('div');
+      let listCalls = 0;
+      await openWorkspacesModal({
+        state: { workspaces: [], activeWorkspaceId: null, chats: [], currentUser: { id: 1, role: 'user' } },
+        api: async (url: string) => {
+          if (url === '/workspaces') {
+            listCalls += 1;
+            return {
+              workspaces: listCalls === 1
+                ? [{ id: 5, name: 'Команда', color: '#2563eb', chat_count: 1, member_count: 2 }]
+                : [],
+            };
+          }
+          if (url === '/workspaces/5') {
+            const err = new Error('Вы больше не участник пространства') as Error & { status?: number };
+            err.status = 403;
+            throw err;
+          }
+          return {};
+        },
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(wsBody),
+        showToast: (m: string) => toasts.push(m),
+        onSelectWorkspace: () => {},
+        onWorkspacesChanged: () => {},
+        onOpenWorkspaceMedia: () => {},
+        onOpenWorkspaceWiki: () => {},
+      });
+
+      const manageBtn = wsBody.querySelector('.ws-card-manage-btn')!;
+      assert.ok(manageBtn);
+      await manageBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(listCalls, 2, '403 on workspace detail must refresh /workspaces list');
+      assert.equal(wsBody.querySelectorAll('.ws-card').length, 0, 'Revoked workspace card must be removed after list refresh');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /'krug-shell-v54'/);
+    const uiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'ui.js'), 'utf8');
+    assert.ok(uiSrc.includes('export function isAccessDeniedError'));
+    assert.ok(uiSrc.includes('export function buildAccessNoticeCard'));
+    const wikiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'wiki-modals.js'), 'utf8');
+    assert.ok(wikiSrc.includes('wikiTitle-${currentWsId}'));
+  });
+
 });
 

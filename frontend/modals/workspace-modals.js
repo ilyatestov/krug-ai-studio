@@ -1,5 +1,5 @@
 import { setButtonIcon } from '../icons.js';
-import { wireInlineConfirm } from '../ui.js';
+import { isAccessDeniedError, wireInlineConfirm } from '../ui.js';
 
 export const WORKSPACE_COLORS = [
   '#2563eb',
@@ -127,7 +127,10 @@ export async function openWorkspacesModal({
               else manageBtn.disabled = false;
             } catch (err) {
               showToast(err?.message || 'Не удалось открыть пространство');
-              manageBtn.disabled = false;
+              if (isAccessDeniedError(err)) {
+                await loadList().catch(() => {});
+                if (root.isConnected) renderListView();
+              } else manageBtn.disabled = false;
             }
           });
 
@@ -556,7 +559,13 @@ export async function openWorkspacesModal({
         } else if (root.isConnected) {
           renderListView();
         }
-      } catch {}
+      } catch (err) {
+        if (selectedDetail && isAccessDeniedError(err)) {
+          selectedDetail = null;
+          showToast(err?.message || 'Доступ к пространству изменён');
+          if (root.isConnected) renderListView();
+        }
+      }
     };
 
     renderListView();

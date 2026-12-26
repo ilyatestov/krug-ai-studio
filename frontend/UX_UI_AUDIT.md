@@ -206,4 +206,39 @@
   - `tests/ux_ui_audit_fixes.test.ts`: **27/27 pass** (добавлен регрессионный тест #27); полный `npm test`: **224/224 pass** (62 suites, 0 fail).
   - Живой браузер (`playwright-cli`, `http://localhost:3000/ui`, `0` console/page errors): подтверждены `1440×900` (синхронизация `#railWorkspaceBtn` при создании/выборе пространства, переназначение задачи в Канбане с `PUT 200` и переносом в «В работе», фильтр «Мои», поиск по задачам, переход `#tasksOpenWikiBtn` со сменой активной вкладки `#appRail` на `#railWikiBtn`) и `390×844` (Канбан-модалка без горизонтального переполнения, `docOverflow === 0`). `.playwright-cli/` удалена.
 
+---
 
+## 10. Этап 8 — скрытие `#swUpdateBanner`, время и отправитель в списке чатов, центр уведомлений (`2026-12-26 UTC`)
+
+- **Что улучшено**:
+  1. **Убран всплывающий баннер обновления приложения в правом нижнем углу (`frontend/pwa.js`, `frontend/styles.css`)**:
+     - `showUpdateBanner(worker)` продолжает сохранять ссылку `waitingWorker`, но оставляет `#swUpdateBanner` скрытым (`hidden` + `display: none !important`), не мешая работе в углу окна и сохраняя совместимость со статическими тестами `tests/p2_1_ux_a11y_pwa.test.ts`.
+  2. **Информативный список чатов (`frontend/format-chats.js`, `frontend/format.js`, `frontend/chat-list.js`, `frontend/styles.css`)**:
+     - Добавлен и экспортирован `formatChatPreviewTime(iso, now)` (время за сегодня, день недели за неделю, дата для старых).
+     - В строках списка чатов выводятся `.chat-item-time.tabular-nums`, выделенный префикс отправителя `.chat-item-sender` и класс `.is-muted` (приглушённый бейдж непрочитанных).
+     - Убрана толстая левая полоса у `.chat-item.active`, `.chat-pin-btn:not(.pinned)` скрывается до hover на устройствах с указателем (`@media (hover: hover)`), скрыт дублирующий `.chat-item-kind` при наличии времени, ширина `#sidebar` на широких экранах — `clamp(260px, 20.5vw, 292px)`.
+  3. **Центр уведомлений (`frontend/modals/notif-modal.js`, `frontend/modals/user-modals.js`, `frontend/modals.js`, `frontend/chat-header.js`, `frontend/styles.css`)**:
+     - Вынесен отдельный модуль `frontend/modals/notif-modal.js` (`98` строк): сводка `Новых: X · всего: Y`, кнопка «Прочитать все», подсветка `.notif-item.is-unread`, тип события с временем и кнопка «Перейти к сообщению» (отмечает уведомление прочитанным через `POST /users/me/notifications/read` с `[n.id]` и переходит через `onJumpToMessage`).
+     - Ширина `#modalCard` для `.ws-modal-view`, `.thread-view`, `.notif-modal-view` увеличена до `min(640px, 100%)`.
+  4. **PWA и тесты (`frontend/sw.js`, `tests/ux_ui_audit_fixes.test.ts`)**:
+     - В `SHELL_ASSETS` добавлен `'/modals/notif-modal.js'`, `CACHE_NAME` поднят с `krug-shell-v52` до `krug-shell-v53`.
+     - Добавлен регрессионный тест #28; полный `npm test`: **225/225 pass** (62 suites, 0 fail).
+- **Верификация**: `compile_applet`, `lint_applet` (50 JS-модулей `<= 580` строк), `npm test` (225/225 pass) и `playwright-cli` (`swDisplay: "none"`, время/отправитель в списке, модалки уведомлений и пространств, `390×844`, `0` ошибок консоли; `.playwright-cli/` удалена).
+
+---
+
+## 11. Этап 9 — устойчивость Wiki и пространств при отзыве доступа (`403`/`404`) (`2026-12-26 UTC`)
+
+- **Контекст координации**: сверено с `ilyatestov/krug/main` `GPT_HANDOFF.md` (`ca8e622e`, §§0I–0L: Draft PR #109 `GET /workspaces/:workspace_id` live ACL и Issue #110 Wiki live ACL). Backend не затрагивался; улучшения выполнены строго в клиентской части для корректной реакции UI на `403`/`404`.
+- **Что улучшено**:
+  1. **Общие хелперы `frontend/ui.js`**: добавлены `isAccessDeniedError(err)` (`403` / `404`) и `buildAccessNoticeCard(message, { actionLabel, onAction })` (`role="alert"`).
+  2. **База знаний (`frontend/modals/wiki-modals.js`)**:
+     - Исправлен баг переключения `#wikiWorkspaceSelect`: `currentWsId` и `currentWsName` откатываются к предыдущему пространству (вместе с `wsSel.value`), если загрузка Wiki нового пространства завершилась ошибкой.
+     - ID полей формы редактора используют актуальный `currentWsId` вместо исходного `workspaceId`.
+     - При `403`/`404` во время поиска, открытия страницы, возврата к списку, сохранения, удаления или истории с экрана убираются устаревшие страницы и отображается карточка отзыва доступа (`role="alert"`) с кнопкой «Закрыть». Уточнено сообщение ошибки `403` при экспорте.
+  3. **Рабочие пространства (`frontend/modals/workspace-modals.js`)**:
+     - При `403`/`404` в `GET /workspaces/:id` список пространств обновляется (`loadList()` + `renderListView()`), удаляя устаревшую карточку.
+     - При `403`/`404` во время фонового `refresh()` активной карточки сбрасывается `selectedDetail`, показывается уведомление `'Доступ к пространству изменён'` и возвращается список.
+  4. **PWA и тесты (`frontend/sw.js`, `tests/ux_ui_audit_fixes.test.ts`)**:
+     - `CACHE_NAME` поднят с `krug-shell-v53` до `krug-shell-v54`.
+     - Добавлен регрессионный тест #29.

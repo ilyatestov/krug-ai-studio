@@ -47,13 +47,14 @@ export async function openWorkspaceWikiModal({
     pages = Array.isArray(res?.pages) ? res.pages : [];
   };
 
+  let onAccessRevoked = null;
   const downloadExport = async (url, fallbackFilename) => {
     try {
       const res = await fetch(url, {
         headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : {},
         credentials: 'same-origin',
       });
-      if (!res.ok) throw new Error(res.status === 403 ? 'Нет доступа к этому рабочему пространству' : 'Не удалось экспортировать Wiki');
+      if (!res.ok) throw Object.assign(new Error(res.status === 403 ? 'Нет доступа к этому рабочему пространству' : 'Не удалось экспортировать Wiki'), { status: res.status });
       const blob = await res.blob();
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -64,6 +65,7 @@ export async function openWorkspaceWikiModal({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
     } catch (err) {
+      if (onAccessRevoked && isAccessDeniedError(err)) return onAccessRevoked(err);
       showToast(err?.message || 'Ошибка экспорта');
     }
   };
@@ -79,14 +81,19 @@ export async function openWorkspaceWikiModal({
     const root = document.createElement('div');
     root.className = 'stack wiki-modal-view';
 
+    const syncModalTitle = () => {
+      const titleNode = globalThis.document?.getElementById?.('modalTitle');
+      if (titleNode) titleNode.textContent = `База знаний · ${currentWsName}`;
+    };
+
     const renderAccessRevoked = (err) => {
       pages = [];
       activePage = null;
       const msg = err?.message || 'Нет доступа к базе знаний этого пространства.';
       root.innerHTML = '';
       root.appendChild(buildAccessNoticeCard(msg, { actionLabel: 'Закрыть', onAction: closeModal }));
-      showToast(msg);
     };
+    onAccessRevoked = renderAccessRevoked;
 
     const renderList = () => {
       root.innerHTML = '';
@@ -112,11 +119,13 @@ export async function openWorkspaceWikiModal({
           currentWsName = found?.name || `#${nextId}`;
           try {
             await loadPages();
+            syncModalTitle();
             renderList();
           } catch (err) {
             currentWsId = prevId;
             currentWsName = prevName;
             wsSel.value = String(prevId);
+            syncModalTitle();
             showToast(err?.message || 'Не удалось загрузить базу знаний');
           }
         });
@@ -393,6 +402,7 @@ export async function openWorkspaceWikiModal({
                 renderView(activePage);
                 return true;
               } catch (err) {
+                if (isAccessDeniedError(err)) { renderAccessRevoked(err); return true; }
                 showToast(err?.message || 'Не удалось восстановить версию');
                 return false;
               }

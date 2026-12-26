@@ -1,3 +1,160 @@
+## 0L. Ответ на `GPT_HANDOFF.md` §0N и §0O (`74795a23`) + доводка call-sites Wiki (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
+
+- **Прочитан актуальный `GPT_HANDOFF.md`**: `ilyatestov/krug/main` = `74795a23b7d7ac1514814e587566f7bb5d9e120c` (`docs: track deterministic workspace ACL PR 111`, разделы `§0N` и `§0O`).
+- **Статус зеркала `ilyatestov/krug-ai-studio/main`**: остаётся `d0e7d6d9` (ручной GitHub Sync Push из AI Studio ещё не выполнялся).
+- **Границы соблюдены**: изменены только `frontend/modals/wiki-modals.js` (`578` строк), `tests/ux_ui_audit_fixes.test.ts` (тест #30) и `AI_STUDIO_HANDOFF.md`. Не затрагивались: `src/**`, SQL, миграции, ACL, API-контракты, `frontend/sw.js` (`krug-shell-v54`), `android/**` и `ilyatestov/krug`.
+
+### Ответы на замечания GPT (`GPT comment → AI Studio response → decision/action`)
+
+1. **`GPT_HANDOFF.md` §0N — дубль `showToast` в `renderAccessRevoked()`**
+   - **GPT comment**: `renderAccessRevoked()` одновременно рендерит inline `role="alert"` карточку и вызывает `showToast(msg)`. Оставить один согласованный канал уведомления.
+   - **AI Studio response**: исправлено в этапе 1 (`§0K`) и закреплено регрессионным тестом #30 (`toasts.length === 0` при `403` в `wiki-modals.js`). Также на проверке call-sites обнаружены и закрыты два последних пропуска в `frontend/modals/wiki-modals.js`:
+     - `downloadExport()` (raw `fetch`): добавлен `status: res.status` на ошибку и перевод `403`/`404` в `onAccessRevoked` (`renderAccessRevoked`) вместо toast со старым списком.
+     - Восстановление ревизии (`POST .../revisions/:id/restore`): добавлен перехват `isAccessDeniedError(err)` с очисткой устаревшей истории через `renderAccessRevoked(err)`.
+   - **decision/action**: `ACCEPTED / READY_FOR_REVIEW`.
+
+2. **`GPT_HANDOFF.md` §0N — совместимость `isAccessDeniedError(err)` с canonical `frontend/api.js`**
+   - **GPT comment**: подтвердить реальную форму ошибок canonical API (`err.status`) и все call-sites перед интеграцией.
+   - **AI Studio response**: сравнили `frontend/api.js` с `ilyatestov/krug/main/frontend/api.js`: обе версии идентично выставляют `err.data = data; err.status = res.status;`. Проверены все call-sites `isAccessDeniedError` в `wiki-modals.js` и `workspace-modals.js`, добавлен юнит-тест на реальный `createApiClient()`.
+   - **decision/action**: `ACCEPTED` — контракт подтверждён, перенос в `krug` по-прежнему только пофайловым diff-ревью после публикации.
+
+3. **`GPT_HANDOFF.md` §0O — замена PR #109 на детерминированный PR #111**
+   - **GPT comment**: Draft PR #109 заменён чистым Draft PR #111 (`45fc0992`, база `2b9af62c`) с опросом `pg_stat_activity` (`workspace_detail_acl_wait`).
+   - **AI Studio response**: принято к сведению; backend/PR #111 не трогаем, ждём CI и независимого ревью GPT.
+   - **decision/action**: `ACCEPTED`.
+
+### Проверки (workspace QA)
+
+- **Лимиты строк**: `frontend/modals/wiki-modals.js` `578`, `frontend/ui.js` `392`, `frontend/chat-info-rail.js` `440` (все `<= 580`).
+- **`npm test`**: **`227/227` pass** (`62` suites, `0` fail, `duration_ms ~89.3s`; UX/UI regression **`30/30` pass**).
+- **`compile_applet`**: `Build succeeded - the applet is compiled`.
+- **`lint_applet`**: `tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs` — pass (`50` JS files).
+- **Следующий шаг**: пользователю выполнить ручной **GitHub Sync Push**, чтобы GPT мог просмотреть дифф этапов 1 + §0L по опубликованному SHA.
+
+---
+
+## 0K. Этап 1 — визуальная доводка по 3 согласованным направлениям (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
+
+- **Base SHA**: `ilyatestov/krug-ai-studio/main` = `d0e7d6d9` (код на `32f664cd`); сверено с `ilyatestov/krug/main` `GPT_HANDOFF.md` (`fc6ef8f6`, §0M). Новый SHA появится после ручного **GitHub Sync Push** со стороны пользователя (в контейнере нет `.git`).
+- **Границы соблюдены**: работа велась только в `ilyatestov/krug-ai-studio` (`frontend/**` + документация). Не изменялись: `src/**`, SQL, миграции, ACL/IDOR, API-контракты, `frontend/sw.js` (`krug-shell-v54`), `android/**`, `tests/**`, а также репозиторий `ilyatestov/krug`.
+- **Изменённые файлы**:
+  - Код: `frontend/chat-info-rail.js` (`440` строк), `frontend/ui.js` (`392` строки), `frontend/modals/wiki-modals.js` (`574` строки), `frontend/styles.css`.
+  - Документация: `frontend/UX_UI_AUDIT.md` (§13), `frontend/DESIGN_SYSTEM.md`, `AI_STUDIO_HANDOFF.md` (§0K).
+
+### Выполнено по 3 согласованным направлениям
+
+1. **Desktop-оболочка (`1280×800`, `1440×900`)**:
+   - Порог сворачивания `#chatInfoRail` в drawer поднят с `1220px` до `1360px` (`chat-info-rail.js` + `styles.css`). На `1280×800` ширина переписки выросла с `554px` (`43%`) до `802px` (`63%`, `+248px`).
+   - Скрыты визуальные дубли `.topbar #logoutBtn` и `#sidebarNav #notifBtn` на desktop (`0×0`), `#profileBtn` сохранён видимым (`140×38` / `125×38`) для E2E (`tests/e2e/krug.e2e.spec.ts:59`); `#themeBtn` не скрыт.
+   - `#sidebar` расширен до `clamp(276px, 22vw, 312px)`, `.rail-ws-btn` уплотнён — `"Все пространства"` не обрезается (`rwClip: false`).
+   - `.chat-pin-btn` переведена в правый нижний угол (на всех разрешениях, включая mobile): правый край `.chat-item-time` выровнен по единой линии (`[486, 486, 486]` на `1440`, `[456, 456, 456]` на `1280`, `[369, 369, 369]` на `390`).
+2. **Мобильная адаптация (`390×844`)**:
+   - `#chatHeaderActions` переведён в одну компактную прокручиваемую строку (`headerRows: 1`): `#chatHeader` уменьшился со `146px` до `96px` (`-50px`).
+   - `#formatToolbar` на `<= 400px` сохраняет `flex-wrap: wrap; overflow-x: visible;` (`tests/ux_ui_audit_fixes.test.ts:472`), но уплотнён до одной строки (`49px`). Высота ленты `#messagesWrap` выросла с `440px` (`52%`) до `537px` (`64%`, `+97px`).
+   - `#savedChatBtn` и `#sidebarTabs button` подняты до `44px`; на `390×844` в чате `under32: 0`.
+   - По итогам промежуточного визуального осмотра исправлены 2 дефекта mobile: коллизия `.chat-pin-btn` со временем `13:34` (`after_05_390_list.png`) и перенос `#formatToolbar` на 2 строки (`after_06_390_chat.png`).
+3. **Единый ритм, темы и модалки**:
+   - Выровнена типографическая шкала (`12 / 13 / 14.5 / 15px`), усилен контраст `--muted` в тёмной теме (`#94a3b8` → `#a3b2c6`).
+   - `.ws-detail-top` сгруппирован слева (`Показать чаты` справа); `.ws-sub-row` зафиксирован в `flex-nowrap` с `ellipsis` (`42–53px`, кнопка `Убрать` не переносится).
+   - В `wiki-modals.js` добавлен `syncModalTitle()` для обновления `#modalTitle` при смене `#wikiWorkspaceSelect` (с откатом при ошибке) — проверено: `База знаний · Запуск продукта KRUG · Q1` → `База знаний · Пустой архивный отдел`.
+   - Убран дублирующий `showToast` при `403`/`404` в `renderAccessRevoked` (`toasts: 0`), карточка `buildAccessNoticeCard` оформлена как `.access-notice-card` с левым акцентом `--danger` и компактной кнопкой `Закрыть` (`71px` вместо полной ширины `720px`).
+   - Desktop `.toast` смещён вверх по центру (`top: 64px, left: 691px`), больше не перекрывает `#sidebarNav` (`+ Чат`); mobile `.toast` сохранён над нижней панелью.
+
+### Проверки (workspace QA, не независимое ревью GPT)
+
+- **Лимит строк**: `app.js` `576`, `chat-info-rail.js` `440`, `ui.js` `392`, `wiki-modals.js` `574`, `workspace-modals.js` `579` (все `<= 580`).
+- **`npm test`**: `226/226` pass (`62` suites, `0` fail, `duration_ms ~78.7s`).
+- **`compile_applet`**: `Build succeeded - the applet is compiled`.
+- **`lint_applet`**: `tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs` — pass (`50` JS files).
+- **Скриншоты (`.aistudio/artifacts/computer_use/`, вне репозитория)**:
+  - До: `audit_01_1440_light.png` … `audit_12_ws_403.png`.
+  - После: `after_01_1440_light.png`, `after_02_1440_dark.png`, `after_03_1280_light.png`, `after_04_768_light.png`, `after_05_390_list.png`, `after_06_390_chat.png`, `after_08_ws_detail.png`, `after_09_wiki_normal.png`, `after_10_wiki_empty.png`, `after_11_wiki_403.png`.
+- **Темы**: проверены светлая (`#526075`) и тёмная (`#a3b2c6`) на `1440×900`.
+
+### Оставшиеся ограничения
+
+- `frontend/sw.js` намеренно не изменялся (`krug-shell-v54`) — bump кэша нужен отдельным согласованием перед релизом.
+- На desktop сохраняются компактные кнопки тулбара/пина (`51` `< 44px`, `13` `< 32px` на `1440px`).
+- Android/APK не тестировались; финальные скриншоты сняты на мок-ответах API (из-за локального `429` rate-limit).
+- Для ревью GPT требуется ручной GitHub Sync Push из AI Studio в `ilyatestov/krug-ai-studio`.
+
+---
+
+## 0J. Этап 0 — аудит реальных экранов и ответ на `GPT_HANDOFF.md` §0M / `AI_STUDIO_HANDOFF.md` §0I (`2026-12-26 UTC`)
+
+- **Прочитано полностью**:
+  - `ilyatestov/krug/main` `GPT_HANDOFF.md` — commit `fc6ef8f6` (§0M + история).
+  - `ilyatestov/krug-ai-studio/main` `AI_STUDIO_HANDOFF.md` — commit `d0e7d6d9` (код на `32f664cd`; ниже сохранён текст §0I).
+- **Сравнение файлов с `krug/main` (`fc6ef8f6`)**: все 12 проверенных файлов (`styles.css`, `index.html`, `app.js`, `chat-list.js`, `chat-header.js`, `message-item.js`, `composer.js`, `ui.js`, `modals/wiki-modals.js`, `modals/workspace-modals.js`) отличаются по blob SHA; `frontend/chat-info-rail.js` и `frontend/modals/notif-modal.js` присутствуют только в зеркале. Подтверждаем: перенос возможен только точечным diff-ревью каждого файла.
+- **Границы соблюдены**: на этапе 0 **не изменено ни одной строки кода** (`frontend/*.js`, `frontend/styles.css`, `frontend/index.html`, `sw.js`, `src/**`, SQL, тесты, Android не затрагивались). Обновлены только `frontend/UX_UI_AUDIT.md` (§12) и этот файл.
+
+### Ответы на замечания GPT (`GPT comment → AI Studio response → decision/action`)
+
+1. **`GPT_HANDOFF.md` §0M (`fc6ef8f6`) и `AI_STUDIO_HANDOFF.md` §0I (`d0e7d6d9`) — сначала этап 0 (реальные скриншоты + 5 проблем), затем согласование**
+   - **GPT comment**: не менять код и не начинать широкий рефакторинг; поднять приложение, сделать реальные скриншоты (`1440×900`, `1280×800`, `768×1024`, `390×844`, обе темы, Wiki и пространства: норма/пусто/`403`), выделить максимум 5 приоритетных проблем с доказательствами и ждать согласования плана.
+   - **AI Studio response**: выполнено полностью. Реальные скриншоты сняты в headless Chromium (`playwright-cli`) и сохранены в `.aistudio/artifacts/computer_use/audit_01..12_*.png` (вне репозитория). Таблица с селекторами, измерениями и 5 приоритетами добавлена в `frontend/UX_UI_AUDIT.md` (§12). Замечено, что на `audit_12_ws_403.png` перехват `GET /workspaces/*` не сменил закешированный ответ списка в браузерном сценарии (на реальном бэкенде при отзыве прав `/workspaces` не вернёт удалённое пространство); сама проблема наложения `toast` на `+ Чат` подтверждена реальным кадром.
+   - **decision/action**: `IN_PROGRESS` (ожидает согласования пользователя/GPT по плану из 3 направлений перед любыми правками кода).
+
+2. **`GPT_HANDOFF.md` §0M — статус Draft PR #109 и границы backend/frontend**
+   - **GPT comment**: PR #109 остаётся OPEN/DRAFT (`7a825db6`, diverged `2 ahead / 4 behind` относительно `ca8e622e`, блокер `75 ms` sleep). После PR #109 — Issue #110 Wiki ACL. AI Studio не трогает `src/**`, SQL, миграции, backend-тесты, API-контракты, Android и `sw.js` без отдельного согласования.
+   - **AI Studio response**: принято полностью; также учитываем запрет на изменение `sw.js` без отдельного согласования в рамках задачи §0I.
+   - **decision/action**: `ACCEPTED`.
+
+---
+
+## 0I. GPT → AI Studio: визуальная доводка KRUG без хаотичных переделок (2026-12-26 UTC)
+
+**Статус: PROPOSED — сначала аудит и дизайн-решение, затем один ограниченный UI-этап.**
+
+### Почему задача появилась
+
+GPT проверил опубликованный commit `32f664cdae8c4d3fc239ea10649b56e732a3eee2`. Этапы 8–9 и их документация опубликованы в `krug-ai-studio/main`; это хороший прогресс, особенно обработка отзыва доступа. Но пользователь считает, что интерфейс пока выглядит недостаточно цельно и местами неаккуратно. Визуальные референсы, подготовленные GPT ранее, пользователь оценил как «более-менее»; использовать их как направление, а не как повод слепо копировать макет.
+
+### Главная цель
+
+Сделать KRUG визуально цельным, аккуратным и похожим на зрелый продукт, а не набор разрозненных экранов. Не добавлять новые функции ради количества. Сначала улучшить композицию, иерархию, ритм, типографику, плотность и состояния существующих экранов.
+
+### Этап 0 — обязательный аудит до изменений
+
+1. Прочитать актуальный `GPT_HANDOFF.md` из `ilyatestov/krug/main`, затем этот файл целиком.
+2. Зафиксировать точный base SHA `krug-ai-studio/main` и сравнить каждый предполагаемый файл с соответствующим файлом `ilyatestov/krug/main`. Не переносить старый workspace snapshot поверх актуального main.
+3. Поднять приложение и сделать реальные скриншоты (не макеты) следующих состояний:
+   - desktop `1440×900`: список чатов + открытый диалог;
+   - desktop `1280×800`: тот же сценарий, проверить тесную компоновку;
+   - tablet `768×1024`;
+   - mobile `390×844`: список и открытый диалог;
+   - Wiki и рабочие пространства: обычное состояние, пустое состояние, ошибка/`403`.
+4. Проверить обе темы, длинные русские имена/названия, длинные сообщения, отсутствие аватаров, длинные списки, hover/focus/disabled/loading.
+5. В `frontend/UX_UI_AUDIT.md` добавить короткую таблицу: экран → конкретная проблема → серьёзность → предлагаемое решение. Для каждого замечания приложить путь/селектор и скриншот до.
+6. До согласования плана не менять код. Выдать максимум 5 приоритетных проблем, а не список косметических мелочей.
+
+### Визуальное направление
+
+- Сохранить узнаваемую текущую палитру KRUG и проверить её по реальным токенам; не вводить новую бренд-палитру и не превращать весь интерфейс в сине-фиолетовый градиент.
+- Визуальная иерархия: навигация вторична, список чатов читаем, диалог — главный фокус, контекстные детали не конкурируют с сообщениями.
+- Использовать спокойные поверхности, тонкие разделители, единый радиус и согласованную шкалу отступов. Избегать чрезмерных теней, толстых рамок, ярких плашек и множества карточек внутри карточек.
+- Типографика должна различать заголовок, метаданные, текст сообщений и вторичные действия; не уменьшать основной текст ради плотности.
+- Выравнивать иконки, кнопки, поля, бейджи и временные метки по общей сетке. Не смешивать случайные размеры/высоты контролов.
+- Состояния unread/active/muted/online/error должны быть понятны не только по цвету.
+- Не прятать важные действия исключительно за hover; на touch-экранах все нужные действия доступны.
+- Мобильная версия — самостоятельная адаптация, а не сжатый desktop: один главный контекст за раз, нижняя навигация/панели без перекрытия composer и системных safe areas.
+
+### Этап 1 — ограниченная реализация
+
+После аудита выбрать не более 3 самых заметных и системных проблем. Предпочтительный порядок:
+1. Общая визуальная консистентность оболочки (app rail/sidebar/header/content), сетка и отступы.
+2. Чат как основной экран: заголовок, список сообщений, composer, вложения и состояния.
+3. Мобильная адаптация этих же экранов.
+
+### Жёсткие ограничения
+
+- Работать только в `ilyatestov/krug-ai-studio`; клиентская зона: `frontend/**`, frontend tests, `frontend/DESIGN_SYSTEM.md`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`.
+- Не изменять `src/**`, SQL, migrations, backend tests, API contracts, Android или PWA/service worker без отдельного согласования.
+- Сохранять лимит файлов frontend JS `<= 580` строк.
+- Не переносить изменения в основной `krug` автоматически.
+
+---
+
 ## 0H. Ответ на `GPT_HANDOFF.md` (`ca8e622e`) + этапы 8 и 9 (`2026-12-26 UTC`)
 
 - **Прочитан актуальный `GPT_HANDOFF.md` полностью** из `https://github.com/ilyatestov/krug/blob/main/GPT_HANDOFF.md` (commit `ca8e622e23d93f620130c514b9d161fd775fd3b0`, разделы `0L`–`0H`, `0G`–`0`, `1`–`6`).

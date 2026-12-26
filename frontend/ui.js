@@ -374,16 +374,16 @@ export function isAccessDeniedError(err) {
 
 export function buildAccessNoticeCard(message, { actionLabel, onAction } = {}) {
   const card = document.createElement('div');
-  card.className = 'card-item stack';
+  card.className = 'card-item stack access-notice-card';
   card.setAttribute('role', 'alert');
   const text = document.createElement('div');
-  text.className = 'muted-text';
+  text.className = 'access-notice-text';
   text.textContent = message || 'Доступ к разделу отозван или объект недоступен.';
   card.appendChild(text);
   if (actionLabel && typeof onAction === 'function') {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'secondary sm';
+    btn.className = 'secondary sm access-notice-btn';
     btn.textContent = actionLabel;
     btn.addEventListener('click', onAction);
     card.appendChild(btn);

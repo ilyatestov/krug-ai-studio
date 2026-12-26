@@ -1902,5 +1902,132 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.ok(wikiSrc.includes('wikiTitle-${currentWsId}'));
   });
 
+  it('stage 1 polish & GPT §0N: err.status contract, single role="alert" on Wiki 403, modalTitle sync, 1360px drawer, and mobile layout rules', async () => {
+    const { createApiClient } = await import('../frontend/api.js');
+    const { isAccessDeniedError } = await import('../frontend/ui.js');
+    const prevFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => ({
+        ok: false,
+        status: 403,
+        json: async () => ({ detail: 'Нет доступа' }),
+      })) as unknown as typeof fetch;
+      const api = createApiClient();
+      let caught: (Error & { status?: number; data?: unknown }) | null = null;
+      try {
+        await api('/workspaces/1/wiki');
+      } catch (err) {
+        caught = err as Error & { status?: number; data?: unknown };
+      }
+      assert.ok(caught);
+      assert.equal(caught.status, 403);
+      assert.equal(isAccessDeniedError(caught), true);
+      assert.equal(isAccessDeniedError(new Error('network')), false);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const modalTitleNode = makeNode('h3');
+    modalTitleNode.id = 'modalTitle';
+    modalTitleNode.textContent = '';
+    const origGetById = doc.getElementById.bind(doc);
+    doc.getElementById = (id: string) => (id === 'modalTitle' ? modalTitleNode : origGetById(id));
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { window?: unknown }).window = { addEventListener: () => {} };
+
+    try {
+      const { openWorkspaceWikiModal } = await import('../frontend/modals/wiki-modals.js');
+      const toasts: string[] = [];
+      const wikiBody = makeNode('div');
+      await openWorkspaceWikiModal({
+        workspaceId: 1,
+        workspaceName: 'Команда',
+        state: {
+          currentUser: { id: 1, username: 'alice' },
+          workspaces: [
+            { id: 1, name: 'Команда' },
+            { id: 2, name: 'Архив' },
+            { id: 3, name: 'Закрытый' },
+          ],
+          chats: [],
+        },
+        api: async (url: string) => {
+          if (url === '/workspaces/1/wiki') {
+            return { pages: [{ id: 10, title: 'Регламент', version: 2, updated_at: '2026-12-26T00:00:00Z' }] };
+          }
+          if (url === '/workspaces/2/wiki') {
+            return { pages: [] };
+          }
+          if (url === '/workspaces/3/wiki') {
+            const err = new Error('Доступ запрещён') as Error & { status?: number };
+            err.status = 403;
+            throw err;
+          }
+          if (url === '/workspaces/1/wiki/10') {
+            const err = new Error('Доступ к Wiki отозван') as Error & { status?: number };
+            err.status = 403;
+            throw err;
+          }
+          return {};
+        },
+        getAuthHeaders: () => ({}),
+        formatTime: () => '12:00',
+        openModal: (title: string, render: (b: FakeNode) => void) => {
+          modalTitleNode.textContent = title;
+          render(wikiBody);
+        },
+        closeModal: () => {},
+        showToast: (m: string) => toasts.push(m),
+        onOpenChat: () => {},
+      });
+
+      assert.equal(modalTitleNode.textContent, 'База знаний · Команда');
+      const wsSel = wikiBody.querySelectorAll('select').find((el) => el.id === 'wikiWorkspaceSelect')!;
+      wsSel.value = '2';
+      await wsSel.dispatch('change');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(modalTitleNode.textContent, 'База знаний · Архив', 'Wiki modalTitle must sync with active workspace');
+
+      wsSel.value = '3';
+      await wsSel.dispatch('change');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(wsSel.value, '2');
+      assert.equal(modalTitleNode.textContent, 'База знаний · Архив', 'Failed switch must revert modalTitle');
+
+      wsSel.value = '1';
+      await wsSel.dispatch('change');
+      await new Promise((r) => setTimeout(r, 15));
+      toasts.length = 0;
+
+      const card = wikiBody.querySelector('.wiki-page-card')!;
+      await card.click();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(toasts.length, 0, '403 renderAccessRevoked must NOT emit a duplicate toast alongside role="alert" card');
+      const notice = wikiBody.querySelectorAll('.access-notice-card').find((el) => el.getAttribute('role') === 'alert');
+      assert.ok(notice, '403 must render styled .access-notice-card with role="alert"');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+
+    const railSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'chat-info-rail.js'), 'utf8');
+    assert.match(railSrc, /1360/);
+    const wikiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'wiki-modals.js'), 'utf8');
+    assert.ok(wikiSrc.includes('{ status: res.status }'));
+    assert.ok(wikiSrc.includes('onAccessRevoked && isAccessDeniedError(err)'));
+    assert.ok(wikiSrc.includes('if (isAccessDeniedError(err)) { renderAccessRevoked(err); return true; }'));
+    assert.ok(wikiSrc.trimEnd().split('\n').length <= 580, 'wiki-modals.js must stay within <= 580 line limit');
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('--muted: #a3b2c6;'));
+    assert.ok(css.includes('.access-notice-card'));
+    assert.ok(css.includes('.access-notice-btn'));
+    assert.ok(css.includes('top: calc(64px + env(safe-area-inset-top, 0px));'));
+    assert.match(css, /@media\s*\(min-width:\s*1360px\)/);
+  });
+
 });
 

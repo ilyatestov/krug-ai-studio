@@ -20,7 +20,7 @@
 | `--accent-soft` | `rgba(37, 99, 235, 0.1)` | `rgba(59, 130, 246, 0.18)` | Подсветка активного чата, выделений и цитат |
 | `--me-bg` / `--me-bg-grad` | `#2563eb` / `linear-gradient(135deg, #2563eb, #1d4ed8)` | `#2563eb` / тот же градиент | Исходящие пузыри, кнопки «Войти» и отправки |
 | `--text` | `#0f172a` | `#f1f5f9` | Основной текст |
-| `--muted` | `#526075` | `#94a3b8` | Вторичный текст, время, подписи |
+| `--muted` | `#526075` | `#a3b2c6` | Вторичный текст, время, подписи (усилен контраст в тёмной теме) |
 | `--ok` / `--warn` / `--danger` | `#16a34a` / `#b45309` / `#dc2626` | `#4ade80` / `#d97706` / `#f87171` | Семантические статусы (всегда с текстом/формой, не только цветом) |
 
 ---
@@ -30,6 +30,7 @@
 - **Шрифт интерфейса:** `"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`.
 - **Код и горячие клавиши:** `ui-monospace, SFMono-Regular, Menlo, monospace`.
 - **Масштаб текста пользователя:** `html[data-text-scale="sm" | "md" | "lg"]` (`14.5px` / `16px` / `18px`).
+- **Шкала элементов списка и переписки (этап 1):** подписи/время/типы `.chat-item-time`, `.chat-item-kind` — `12px` (`0.75rem`); вкладки и подзаголовки `#sidebarTabs button`, `.chat-item-sub` — `13px` (`0.8125rem`); заголовки чатов `.chat-item-title` — `14.5px` (`0.90625rem`); текст сообщений `.msg-body` — `15px` (`0.9375rem`).
 - **Числа:** время, счётчики непрочитанных, размеры файлов и прогресс используют `.tabular-nums` (`font-variant-numeric: tabular-nums`).
 - **Контраст и переносы:** заголовки в `auth` используют `text-wrap: balance`; длинные ссылки `.md-link` используют `overflow-wrap: anywhere; word-break: normal;`.
 
@@ -45,12 +46,12 @@
   - Карточка входа `#auth`: `22px`
   - Аватары `.avatar` / `.avatar.sm` / `.avatar.lg`: `999px` (круглые, `40px` / `30px` / `56px`)
 - **Адаптивные контрольные точки:**
-  - `>= 1220px` / `1440px`: полноценный 4-колоночный desktop-макет: левый тёмно-синий рельс `#appRail` (`196px`, активная вкладка с `aria-current="page"`), список чатов (`clamp(268px, 26vw, 316px)`), область диалога и правая панель `#chatInfoRail` («Информация о чате», `268px`).
-  - `1040px–1219px`: `#appRail` остаётся закреплённым, а `#chatInfoRail` переходит в выдвижной slide-over drawer справа с затемнением `#infoRailBackdrop`, открывается кнопкой `#infoRailOpenBtn` и закрывается по клику на фон, кнопке закрытия, `Escape` или открытию модального окна.
+  - `>= 1360px` (`1440×900`): полноценный 4-колоночный desktop-макет: левый тёмно-синий рельс `#appRail` (`196px`, компактный `.rail-ws-btn`, «Все пространства» без обрезки, активная вкладка с `aria-current="page"`), список чатов (`clamp(276px, 22vw, 312px)`), область диалога и правая панель `#chatInfoRail` («Информация о чате», `268px`).
+  - `1040px–1359px` (`1280×800`): `#appRail` остаётся закреплённым, дублирующие кнопки `.topbar #logoutBtn` и `#sidebarNav #notifBtn` скрыты (`#profileBtn` сохранён видимым для E2E), а `#chatInfoRail` автоматически переходит в выдвижной slide-over drawer справа с затемнением `#infoRailBackdrop` (открывается кнопкой `#infoRailOpenBtn`, закрывается по клику на фон, кнопке закрытия, `Escape` или открытию модалки).
   - `<= 1039px` (планшет `721px–900px`): `#appRail` скрыт (используется нижняя панель `#sidebarNav`); `#chatHeader` переносится на 2 строки, чтобы метаданные участников не обрезались; `#chatInfoRail` открывается как slide-over drawer.
-  - `<= 720px` (мобильный `390×844` / `430×932`): переключение список ↔ переписка, `#sidebarTabs` в сетке `3×2`, нижняя навигация `#mobileBottomNav`, нижний sheet для модалок (`border-radius: 20px 20px 0 0` + ручка `#modalCard::before`), touch-цели `>= 44×44px`. Широкие модалки (`.wiki-modal-view`, `.shared-media-view`, Канбан) расширяются до `760px` на desktop; средние (`.ws-modal-view`, `.thread-view`, `.notif-modal-view`) — до `640px`.
+  - `<= 720px` (мобильный `390×844` / `430×932`): переключение список ↔ переписка, `#sidebarTabs` в сетке `3×2` (`min-height: 44px`), `#savedChatBtn` `min-height: 44px`, `#chatHeaderActions` в одну компактную горизонтально прокручиваемую строку без висящей 3-й строки для `#infoRailOpenBtn`, нижняя навигация `#mobileBottomNav`, нижний sheet для модалок (`border-radius: 20px 20px 0 0` + ручка `#modalCard::before`). Кнопка `.chat-pin-btn` закреплена в правом нижнем углу строки на всех разрешениях, чтобы не смещать и не перекрывать `.chat-item-time`.
   - `<= 480px`: `.shared-media-tabs` перестраивается в сетку `2×2` без горизонтальной обрезки вкладок.
-  - `<= 400px` (`360×740`): `#formatToolbar` переносится на 2 строки без горизонтальной обрезки `#scheduleBtn`; на `<= 420px` кнопки `#chatHeaderActions` также разрешают перенос.
+  - `<= 400px` (`360×740` / `390×844`): `#formatToolbar` сохраняет `flex-wrap: wrap; overflow-x: visible;` для защиты от обрезки, при этом компактные размеры `.format-btns` и `.format-toolbar-right` удерживают панель в одну строку на `390×844`.
 
 ---
 
@@ -76,6 +77,6 @@
 
 - **Загрузка:** `.messages-loading` со спиннером, `role="status"` и `aria-busy` на `#messages`.
 - **Пустые состояния:** `.messages-empty` с иконкой, заголовком и подсказкой; пустые сообщения в списке чатов, задачах, архиве и поиске.
-- **Ошибки и отзыв доступа:** карточки ошибок с кнопкой «Повторить» (`loadChats`, доставки вебхуков, история Wiki), `role="alert"` в формах и карточке отзыва доступа (`isAccessDeniedError` / `buildAccessNoticeCard` в `ui.js` для `403`/`404` в Wiki и пространствах), `.lightbox-error`, `.msg-thumb-fallback`.
-- **Уведомления (toast):** `role="status" aria-live="polite"`, дедупликация; на desktop — левый нижний угол (не перекрывает шапку чата), на мобильном — над нижней панелью. Тоны: акцентный, `.toast-ok` (зелёный), `.toast-err` (красный).
+- **Ошибки и отзыв доступа:** карточки ошибок с кнопкой «Повторить» (`loadChats`, доставки вебхуков, история Wiki), `role="alert"` в формах и оформленной карточке отзыва доступа `.access-notice-card` (акцентная левая полоса `--danger`, мягкий фон `--danger-soft`, компактная кнопка `.access-notice-btn` `align-self: flex-start`; `isAccessDeniedError` / `buildAccessNoticeCard` в `ui.js` для `403`/`404` в Wiki и пространствах — без дублирующего `toast`), `.lightbox-error`, `.msg-thumb-fallback`.
+- **Уведомления (toast):** `role="status" aria-live="polite"`, дедупликация; на desktop — сверху по центру (`top: calc(64px + env(safe-area-inset-top, 0px))`), не перекрывая `#sidebarNav`, на мобильном — над нижней панелью (`bottom: calc(82px + env(safe-area-inset-bottom, 0px))`). Тоны: акцентный, `.toast-ok` (зелёный), `.toast-err` (красный).
 - **Доступность:** `focus-visible` обводка, `trapFocusInContainer` и восстановление фокуса в модалках, `aria-hidden` на неактивных слоях, `aria-current="true"` на активном чате, `aria-pressed` на фильтрах/цветах, `prefers-reduced-motion: reduce`.

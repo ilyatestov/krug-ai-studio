@@ -75,7 +75,7 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   } catch {}
 
   const isDrawerViewport = () =>
-    typeof globalThis.innerWidth === 'number' && globalThis.innerWidth < 1220;
+    typeof globalThis.innerWidth === 'number' && globalThis.innerWidth < 1360;
 
   function applyRailVisibility() {
     const hasChat = !mainEl.classList.contains('no-chat');

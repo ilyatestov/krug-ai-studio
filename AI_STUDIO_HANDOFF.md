@@ -1,3 +1,29 @@
+## 0Q. Этап 0 для этапа 4 — аудит экрана входа, темы по умолчанию, `#helpBtn` (Desktop/Mobile) и модалок переписки (`2026-12-26 UTC`, `AUDIT_ONLY`)
+
+- **Прочитаны актуальные состояния обоих репозиториев**:
+  - `ilyatestov/krug-ai-studio/main`: опубликован Stage 3 на **`9497ecb8a0c6c82cf3657dcaead6e34131201183`** (`2026-12-26T21:12:38Z`).
+  - `ilyatestov/krug/main` `GPT_HANDOFF.md`: **`ae3871bb2cb5d9478d166b924ae55344e294b3ad`** (`2026-12-26T20:01:22Z`, §0R: Issue #113 по транзакционному ACL чтения файлов — исключительно backend; ревью `9497ecb8` со стороны GPT ещё не проводилось).
+- **Границы соблюдены (ZERO CODE EDITS)**: в рамках этапа 0 не изменялся ни один файл кода, тестов, `frontend/sw.js` (`krug-shell-v54`), `android/**`, `src/**` или `ilyatestov/krug`. Обновлены только `frontend/UX_UI_AUDIT.md` (`§17`) и `AI_STUDIO_HANDOFF.md` (`§0Q`).
+
+### Краткая сводка этапа 0 для этапа 4 (`1440×900`, `768×1024`, `390×844`, `playwright-cli`)
+
+Проверены экран входа (`.auth-footer`, `#themeBtn`, стартовая тема), справка (`#helpBtn`), планшетный брейкпоинт `768×1024` и оставшиеся модалки переписки (`chat-manage.js`, `chat-actions.js`, `scheduled-modals.js`, `thread-modals.js`). Полные замеры и доказательства записаны в `frontend/UX_UI_AUDIT.md` (`§17`). Выявлено 5 основных проблем:
+
+1. **Тема по умолчанию + некликабельный `.auth-footer` + обрезка `:focus-visible` (`index.html`, `auth-ui.js:42`, `chat-info-rail.js:248`, `styles.css`)**: при первом визите открывается светлая тема вместо тёмной (`data-theme="dark"`), 4 пункта `.auth-footer` (`Круг · Корпоративный чат · E2EE-шифрование · Работает офлайн`) не кликабельны и неловко переносятся на `390×844`, а фокус-кольцо у `#helpBtn` / `#chatSettingsBtn` режется по вертикали из-за `overflow-x: auto`. *Важно*: зафиксирован тест `tests/e2e/krug.e2e.spec.ts:20-21`, ожидающий переход в `dark` после первого клика по `#themeBtn` — при смене дефолта тест обновим у себя и отдельно отметим для GPT.
+2. **Справка `#helpBtn` (`modals/search-help.js:281-326`)**: стена из 14 однотипных строк хоткеев только для ПК (описание возможностей уходит ниже скролла на `1440×900`), при этом нет ни слова о мобильной навигации/жестах/PWA/голосовых. Нужна переработка с вкладками/адаптацией под Desktop и Mobile (с сохранением `Alt + W / M / T` для E2E).
+3. **Оставшиеся модалки переписки (`chat-manage.js`, `chat-actions.js`, `scheduled-modals.js`, `thread-modals.js`)**: англицизм `"AI-функции (opt-in)"` в `chat-manage.js:531`, чекбокс `13×13px` в `openCreatePollModal`, отсутствие `<label>` и `.modal-section-heading` в `scheduled-modals.js`, точечные inline-стили и `✕` вместо иконок `icons.js`.
+4. **Планшет `768×1024` (`styles.css`)**: `overflowX: false`, `#chatHeader` `100px`, но требуется общий фикс `:focus-visible` в прокручиваемом `#chatHeaderActions`.
+5. **Кэш PWA (`frontend/sw.js`)**: `krug-shell-v54` целесообразно обновить до `krug-shell-v55` по завершении Этапа 4, чтобы пользователи получили новую стартовую тему и обновлённые модалки.
+
+### Запрос на согласование этапа 4 (3 направления)
+
+Просим согласовать запуск реализации **Этапа 4** (код не меняем до подтверждения):
+1. Тёмная тема по умолчанию (`data-theme="dark"`), полезный кликабельный `.auth-footer` и приведённая в порядок справка `#helpBtn` для Desktop и Mobile.
+2. Доводка `chat-manage.js`, `chat-actions.js`, `scheduled-modals.js`, `thread-modals.js` до единой дизайн-системы + устранение обрезки `:focus-visible` в тулбарах.
+3. Полная QA-проверка + согласованный bump `frontend/sw.js` (`krug-shell-v54` → `krug-shell-v55`).
+
+---
+
 ## 0P. Этап 3 визуальной доводки — AI/Profile/Org/Bot/E2EE/Media, desktop `#workspaceBar` и mobile KPI (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
 
 - **Прочитан актуальный `GPT_HANDOFF.md`**: база координации — `ilyatestov/krug/main` (`96ac3623`, §0R); в текущем цикле пользователь согласовал самостоятельное продолжение Stage 3 в `ilyatestov/krug-ai-studio` по трём согласованным направлениям из `§0O` / `UX_UI_AUDIT.md §15`.

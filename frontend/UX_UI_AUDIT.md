@@ -326,3 +326,59 @@
   - На mobile `390×844` 5-я KPI-ячейка (`Файлы`) занимает левую половину 3-й строки (без переполнения, чисто косметический момент).
   - `frontend/sw.js` намеренно не обновлялся (`krug-shell-v54`).
   - Android/APK не тестировались.
+
+---
+
+## 15. Этап 0 для этапа 3 — аудит оставшихся экранов и модальных окон (`2026-12-26 UTC`, без правок кода)
+
+- **База**: `ilyatestov/krug-ai-studio/main` = `f89663272cbd9b9db9ce82be35a5ce3608542200` (Этап 2); сверено с `ilyatestov/krug/main` `GPT_HANDOFF.md` = `96ac3623` (§0R: PR #112 merged `0802c880`, Issue #110 закрыт, открыт Issue #113 по ACL чтения файлов — исключительно backend).
+- **Область проверки**: запущенное приложение (`http://localhost:3000/ui/`, `playwright-cli`, `1440×900` light/dark и `390×844` light/dark, DOM-замеры, `0` правок кода): **Профиль и настройки**, **Карточка профиля пользователя**, **Поиск (`Ctrl+K`)**, **Файлы / Материалы чата**, **Боты**, **Организации**, **AI-функции**, **E2EE**, **Мобильная админка**.
+- **Выглядят корректно без срочных правок**: `Поиск и быстрый переход (Ctrl+K)` на `1440×900` и `390×844`, `Профиль пользователя` (`1440×900`), базовая сетка вкладок/карточек и пустые состояния `Материалов чата`.
+
+### Топ-5 подтверждённых проблем (с доказательствами)
+
+| # | Экран / Модуль | Конкретная проблема (факт / селектор / замеры) | Серьёзность | Предлагаемое решение |
+| --- | --- | --- | --- | --- |
+| 1 | `AI-функции` (`frontend/modals/ai-modals.js`, `1440×900` light, `390×844` dark) | Чекбоксы в `mkToggle` (`ai-modals.js:45`) и `#aiUserConsentToggle` (`ai-modals.js:82`) не имеют `width: auto` / `flex-shrink: 0`. Глобальное правило `input { width: 100% }` растягивает `<input type="checkbox">` внутри `.row` на равную ширину строки, сжимая все 6 подписей в узкие 2–3-словные колонки (`Разрешить AI-\nфункции на\nсервере`), а чекбоксы `13×13px` оказываются посередине карточки. Заголовок `"AI-функции (strictly opt-in)"` (`ai-modals.js:16`) смешивает английский термин с русским UI. | High | Оформить строки переключателей единым CSS-классом (`width: auto; flex-shrink: 0`, полная ширина текста и увеличенная область нажатия `<label>`), перевести заголовок на русский (`"AI-функции (по явному согласию)"`). |
+| 2 | `Профиль и настройки` (`frontend/modals/user-modals.js`, `1440×900` light, `390×844` light) | Поля `nameInp`, `bioInp`, `emailInp` (`user-modals.js:204-206`) полагаются только на `placeholder` без видимых `<label>` — после заполнения назначение поля неочевидно. Кнопка `Сохранить профиль и настройки` (`user-modals.js:428`, высота `33px`) расположена в середине прокрутки (`cardW: 560px`, `cardH: 792px`, `cardMaxHRatio: 0.88`), из-за чего `Безопасность и устройства` (`2FA`, `Web Push`, сессии) уходят ниже экрана. Все 5 чекбоксов — `13×13px`; кнопки `.sm` (`Загрузить аватарку` `28px`, `Включить Web Push`, `Тест Push`, `Завершить`) ниже `36px`/`44px`. | High | Добавить видимые `<label>` для полей профиля, упорядочить положение/фиксацию сохранения и отступы `.modal-section-heading`, увеличить визуальный размер чекбоксов (`18–20px` + `min-height: 36–44px` на строку `<label>`) и поднять кнопки `.sm` в модалках. |
+| 3 | Вторичные модалки (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`) | В `Организациях` (`org-modals.js:93-107`) поля квоты/хранения (`1024`, `365`) стоят рядом без видимых подписей и единиц (`МБ` / `дн.`), а секции детализации обходятся без `.modal-section-heading` и используют inline-стили. В `Каталоге ботов` (`bot-modals.js:222-233`) 4 поля создания (`slug`, `Название бота`, `webhook`, `Команды`) без `<label>`, кнопки `Выкл`/`Вкл` `28px`. В `E2EE` (`e2ee-modals.js:187-235`, `390px`) input резервной фразы обрезает placeholder рядом с `Восстановить`, у отпечатка ключа нет кнопки копирования. В `Материалах чата` (`media-modals.js:154-161`, `390px`) сырые URL в скобках ломаются посередине слова (`.../docs/A\nRCHITECTURE.md`), вкладки `.shared-media-tabs button` (`28px`) и `.sm` (`31px`) занижены. | Medium | Добавить `<label>` и единицы (`МБ` / `дн.`) в `org-modals.js` и `bot-modals.js`, вынести inline-стили и заголовки секций в общие классы `styles.css`; добавить копирование отпечатка и перенос формы восстановления на `390px` в `e2ee-modals.js`; включить `overflow-wrap: anywhere` / аккуратное отображение URL и поднять вкладки/кнопки в `media-modals.js`. |
+| 4 | `Панель администратора` mobile (`frontend/styles.css`, `390×844` dark) | В 2-колоночной мобильной сетке `.admin-kpi-grid` 5-я KPI-ячейка (`Файлы`) занимает только левую половину 3-й строки — справа остаётся пустое пространство 50% ширины прямо над строкой метрик. | Low / Medium | На `<= 720px` растягивать последнюю нечётную ячейку (`.admin-kpi-card:last-child:nth-child(odd) { grid-column: 1 / -1; }`). |
+| 5 | Оболочка desktop и `#railFilesBtn` (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`, `1440×900`) | На широком desktop, где в `#appRail` виден `#railWorkspaceBtn` («Все пространства»), соседний `#sidebarTools` продолжает показывать дублирующий `#workspaceBar` (`#workspaceSelect` + `#workspaceManageBtn`) под `#savedChatBtn`. Кнопка `#railFilesBtn` (`app.js:557-572`) при «Все пространства» открывает материалы чата вместо первого пространства (в отличие от «Задачи» и «База знаний»). | Medium | По согласованию: скрыть визуальный дубль `#workspaceBar` только на desktop (при видимом `#appRail`), сохранив `#workspaceSelect` в DOM для mobile `<= 720px` и E2E; унифицировать/согласовать поведение `#railFilesBtn`. |
+
+### План на этап 3 (только 3 направления, код не меняется до согласования)
+
+1. **Направление 1 — Формы, чекбоксы и вертикальный ритм «Профиль и настройки» / «AI-функции»**: починить сетку чекбоксов и перевести заголовок в `ai-modals.js`; добавить явные `<label>`, выровнять секции/кнопку сохранения и увеличить hit-area чекбоксов и `.sm` кнопок в `user-modals.js` и `styles.css`.
+2. **Направление 2 — Полировка вторичных модалок (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`) и 5-я KPI-карточка админки**: подписать числовые поля с единицами (`МБ`/`дн.`) и убрать inline-стили в `org-modals.js`; добавить `<label>` в `bot-modals.js`; добавить копирование отпечатка и перенос блока восстановления на `390px` в `e2ee-modals.js`; починить перенос длинных URL и размеры вкладок/кнопок в `media-modals.js`; растянуть 5-ю KPI-карточку на всю ширину на `<= 720px`.
+3. **Направление 3 — Завершение дедупликации `#workspaceBar` на desktop и согласование `#railFilesBtn`**: скрыть визуальный дубль `#workspaceBar` при активном `#appRail` на desktop (не удаляя `#workspaceSelect` из DOM для mobile/E2E) и согласовать логику `#railFilesBtn` при «Все пространства».
+
+---
+
+## 16. Этап 3 визуальной доводки — формы, вторичные модалки, desktop `#workspaceBar` и mobile KPI (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
+
+### Выполненные изменения (по трём согласованным направлениям §15)
+
+1. **Формы, чекбоксы и вертикальный ритм (`frontend/modals/ai-modals.js`, `frontend/modals/user-modals.js`, `frontend/styles.css`)**
+   - `frontend/modals/ai-modals.js` (`346` строк): заголовок переведён на `'AI-функции (по явному согласию)'`; `mkToggle` и `#aiUserConsentToggle` переведены на единые строки `.toggle-row` + `.toggle-label-text` + `.toggle-checkbox` (текст в полную ширину без сжатия в узкую колонку).
+   - `frontend/modals/user-modals.js` (`559` строк): добавлен `.profile-modal-view`, явные `<label class="modal-field-label">` для `#profileDisplayNameInput`, `#profileBioInput`, `#profileEmailInput` и `#profileTextScaleSelect`; чекбоксы переведены на `.toggle-row.toggle-row-check` + `.toggle-checkbox`; кнопка сохранения оформлена в `.profile-save-bar` / `.profile-save-btn` (100% ширина, `min-height: 42px`); сохранены 4 `.modal-section-heading`, а `'Активные сессии'` оформлена через `.modal-sub-heading`.
+   - `frontend/styles.css`: добавлены общие классы `.modal-field`, `.modal-field-label`, `.modal-fields-grid`, `.row-between`, `.modal-actions-wrap`, `#modalCard button.sm` (`min-height: 34px` на desktop, `44px` на `<= 720px`), `.toggle-row` (`36px` desktop / `44px` mobile), `.toggle-checkbox` (`18px` desktop / `20px` mobile).
+
+2. **Вторичные модалки и 5-я KPI-ячейка мобильной админки (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`, `styles.css`)**
+   - `frontend/modals/org-modals.js` (`527` строк): явные `<label>` + единицы (`Квота хранения (МБ)`, `Срок хранения (дн.)`) в адаптивной сетке `.modal-fields-grid` (`2` колонки → `1` колонка на `<= 480px`), `.modal-section-heading` в списке и карточке организации, inline-стили вынесены в `.row-between` / `.org-*`.
+   - `frontend/modals/bot-modals.js` (`325` строк): секция создания бота использует `.modal-section-heading` и 4 поля с явными `<label>` (`#botSlugInput`, `#botNameInput`, `#botWebhookInput`, `#botCommandsInput`), карточки переведены на `.row-between` / `.modal-actions-wrap` / `.bot-card-*`.
+   - `frontend/modals/e2ee-modals.js` (`260` строк): в блок отпечатка безопасности добавлена кнопка `'Копировать отпечаток'` (`navigator.clipboard.writeText`), а `.e2ee-fingerprint-code` оформлен отдельным monospace-блоком; блок восстановления получил явный `<label>` (`'Восстановление из резервной фразы'`), укороченный placeholder `'Резервная фраза (12 слов)…'` и перенос кнопки ниже поля на `<= 720px` (`.e2ee-restore-row`).
+   - `frontend/modals/media-modals.js` (`539` строк): вынесен `appendLinkContent()`, отделяющий кликабельный заголовок ссылки (`.media-link-anchor`) от строки URL (`.media-link-url` с `overflow-wrap: anywhere; word-break: normal`); вкладки `.shared-media-tabs button` подняты до `min-height: 36px` на desktop.
+   - `frontend/styles.css` (`@media (max-width: 720px)`): добавлено `.admin-kpi-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }` — 5-я KPI-ячейка (`Файлы`) занимает всю ширину 3-й строки без пустого зазора.
+
+3. **Оболочка desktop и `#railFilesBtn` (`frontend/styles.css`, `frontend/app.js`)**
+   - `frontend/styles.css` (`@media (min-width: 1040px)`): `body:has(#app[style*="flex"]) #workspaceBar { display: none; }` скрывает дублирующий переключатель пространств рядом с `#appRail`, сохраняя `#workspaceSelect` в DOM для mobile `<= 720px` и E2E.
+   - `frontend/app.js` (`577` строк): `#railFilesBtn` (`onOpenFiles`) при «Все пространства» открывает материалы первого доступного рабочего пространства (`|| (state.workspaces || [])[0]`), согласованно с `#railTasksBtn` и `#railWikiBtn`.
+
+### Результаты проверок этапа 3
+
+- `npm test`: **229/229 pass** (62 suites, 0 fail; включая новый тест **#32** в `tests/ux_ui_audit_fixes.test.ts`).
+- `npm run lint` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`) и `npm run build`: **pass** (все 50 JS-файлов `<= 580` строк).
+- `playwright-cli` (`http://localhost:3000/ui/`, мок-API/WS, 0 console errors, 0 page errors):
+  - `1440×900` (light/dark): `#workspaceBar` скрыт (`display: none`, `overflowX: false`), `#railFilesBtn` открывает `'Материалы: Команда KRUG'` (чистые ссылки без разрыва слова), `'AI-функции (по явному согласию)'` с ровной сеткой чекбоксов, `'Профиль и настройки'`, `'Организации'` (2-колоночная числовая сетка с единицами), `'Каталог ботов'` (подписанные поля).
+  - `390×844` (light/dark): E2EE без overflow, все кнопки `44px`, копирование отпечатка и необрезанное поле фразы; мобильная админка — 5-я KPI-ячейка `'Файлы'` шириной `356px` на всю ширину 3-й строки (`174/174` остальные 4).
+  - Временная папка `.playwright-cli/` удалена.
+

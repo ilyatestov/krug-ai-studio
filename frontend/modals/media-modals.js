@@ -2,6 +2,22 @@ import { formatVoiceDuration, isSafeHttpUrl } from '../format.js';
 import { createAvatarElement } from './avatars.js';
 import { buildSharedFileCard } from './file-cards.js';
 
+function appendLinkContent(card, item) {
+  const a = document.createElement('a');
+  a.className = 'md-link media-link-anchor';
+  a.href = item.url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = item.link_preview?.title || item.url;
+  card.appendChild(a);
+  if (item.link_preview?.title) {
+    const urlLine = document.createElement('div');
+    urlLine.className = 'media-link-url muted-text';
+    urlLine.textContent = item.url;
+    card.appendChild(urlLine);
+  }
+}
+
 function renderMediaTileGrid({ list, slides, captionPrefix, thumbUrlCache, fetchFileBlob, closeModal, onOpenLightbox }) {
   const grid = document.createElement('div');
   grid.className = 'shared-media-grid';
@@ -135,8 +151,7 @@ export async function openSharedMediaModal({
           const card = document.createElement('div');
           card.className = 'card-item stack';
           const top = document.createElement('div');
-          top.className = 'row tabular-nums';
-          Object.assign(top.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
+          top.className = 'row row-between tabular-nums';
           const meta = document.createElement('span');
           meta.className = 'muted-text';
           meta.textContent = metaText;
@@ -152,13 +167,7 @@ export async function openSharedMediaModal({
           card.appendChild(top);
 
           if (item.kind === 'links' && item.url && isSafeHttpUrl(item.url)) {
-            const a = document.createElement('a');
-            a.className = 'md-link';
-            a.href = item.url;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.textContent = item.link_preview?.title ? `${item.link_preview.title} (${item.url})` : item.url;
-            card.appendChild(a);
+            appendLinkContent(card, item);
           } else if (item.kind === 'voice' && item.file) {
             const lbl = document.createElement('div');
             lbl.className = 'tabular-nums';
@@ -332,8 +341,7 @@ export async function openWorkspaceMediaModal({
         const card = document.createElement('div');
         card.className = 'card-item stack';
         const top = document.createElement('div');
-        top.className = 'row tabular-nums';
-        Object.assign(top.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
+        top.className = 'row row-between tabular-nums';
         const meta = document.createElement('span');
         meta.className = 'muted-text';
         meta.textContent = metaText;
@@ -349,13 +357,7 @@ export async function openWorkspaceMediaModal({
         card.appendChild(top);
 
         if (item.kind === 'links' && item.url && isSafeHttpUrl(item.url)) {
-          const a = document.createElement('a');
-          a.className = 'md-link';
-          a.href = item.url;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.textContent = item.link_preview?.title ? `${item.link_preview.title} (${item.url})` : item.url;
-          card.appendChild(a);
+          appendLinkContent(card, item);
         } else if (item.kind === 'voice' && item.file) {
           const lbl = document.createElement('div');
           lbl.className = 'tabular-nums';
@@ -425,8 +427,7 @@ export function openPinnedMessagesModal({
       card.className = 'card-item stack';
 
       const head = document.createElement('div');
-      head.className = 'row tabular-nums';
-      Object.assign(head.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
+      head.className = 'row row-between tabular-nums';
       const who = document.createElement('span');
       who.className = 'muted-text';
       who.textContent = `${p.sender_username || 'Участник'} · ${formatTime(p.created_at)}`;
@@ -505,8 +506,7 @@ export async function openReadersModal({
       stack.className = 'stack';
       for (const r of readers) {
         const card = document.createElement('div');
-        card.className = 'card-item row';
-        Object.assign(card.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
+        card.className = 'card-item row row-between';
 
         const left = document.createElement('button');
         left.type = 'button';

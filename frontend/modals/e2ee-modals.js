@@ -106,11 +106,12 @@ export async function openE2eeModal({
       const fpTitle = document.createElement('b');
       fpTitle.textContent = 'Отпечаток безопасности чата';
       const fpCode = document.createElement('div');
-      fpCode.className = 'tabular-nums';
-      fpCode.style.fontFamily = 'monospace';
+      fpCode.className = 'tabular-nums e2ee-fingerprint-code';
       fpCode.textContent = info.safety_fingerprint;
 
       const verified = localStorage.getItem(getVerifiedKey(currentChatId)) === info.safety_fingerprint;
+      const fpActions = document.createElement('div');
+      fpActions.className = 'e2ee-fingerprint-actions';
       const verBtn = document.createElement('button');
       verBtn.type = 'button';
       verBtn.className = verified ? 'sm' : 'secondary sm';
@@ -121,12 +122,27 @@ export async function openE2eeModal({
         closeModal();
         openE2eeModal({ currentChatId, currentUser, api, openModal, closeModal, showToast });
       });
-      fpCard.append(fpTitle, fpCode, verBtn);
+      const copyFpBtn = document.createElement('button');
+      copyFpBtn.type = 'button';
+      copyFpBtn.className = 'secondary sm';
+      copyFpBtn.textContent = 'Копировать отпечаток';
+      copyFpBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(info.safety_fingerprint);
+          showToast('Отпечаток безопасности скопирован');
+        } catch {
+          showToast('Не удалось скопировать отпечаток');
+        }
+      });
+      fpActions.append(verBtn, copyFpBtn);
+      fpCard.append(fpTitle, fpCode, fpActions);
       stack.appendChild(fpCard);
     }
 
-    const backupTitle = document.createElement('b');
-    backupTitle.textContent = 'Резервная копия ключей';
+    const backupTitle = Object.assign(document.createElement('div'), {
+      className: 'modal-section-heading',
+      textContent: 'Резервная копия ключей',
+    });
     stack.appendChild(backupTitle);
 
     const createBackupBtn = document.createElement('button');
@@ -184,14 +200,18 @@ export async function openE2eeModal({
     });
     stack.appendChild(createBackupBtn);
 
+    const restoreWrap = document.createElement('div');
+    restoreWrap.className = 'modal-field';
+    const restoreLabel = document.createElement('label');
+    restoreLabel.className = 'modal-field-label';
+    restoreLabel.htmlFor = 'e2eeRestorePhraseInput';
+    restoreLabel.textContent = 'Восстановление из резервной фразы';
+
     const restoreRow = document.createElement('div');
-    restoreRow.className = 'row';
-    restoreRow.style.flexWrap = 'wrap';
-    restoreRow.style.gap = '6px';
+    restoreRow.className = 'e2ee-restore-row';
     const phraseInput = document.createElement('input');
-    phraseInput.placeholder = 'Введите резервную фразу для восстановления…';
-    phraseInput.style.flex = '1';
-    phraseInput.style.minWidth = '180px';
+    phraseInput.id = 'e2eeRestorePhraseInput';
+    phraseInput.placeholder = 'Резервная фраза (12 слов)…';
     phraseInput.setAttribute('aria-label', 'Фраза для восстановления ключей');
     const restoreBtn = document.createElement('button');
     restoreBtn.type = 'button';
@@ -232,7 +252,8 @@ export async function openE2eeModal({
       }
     });
     restoreRow.append(phraseInput, restoreBtn);
-    stack.appendChild(restoreRow);
+    restoreWrap.append(restoreLabel, restoreRow);
+    stack.appendChild(restoreWrap);
 
     body.appendChild(stack);
   });

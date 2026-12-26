@@ -2767,6 +2767,172 @@ body.compact-feed .chat-item .avatar {
   color: var(--muted);
 }
 
+.modal-sub-heading {
+  margin-top: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.modal-field-label {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modal-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+@media (max-width: 480px) {
+  .modal-fields-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.row-between {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.modal-actions-wrap {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+#modalCard button.sm {
+  min-height: 34px;
+  padding: 0.38rem 0.72rem;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.toggle-row-check {
+  justify-content: flex-start;
+  gap: 0.65rem;
+  padding: 0.22rem 0;
+}
+
+.toggle-label-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 0.88rem;
+  line-height: 1.4;
+  font-weight: 400;
+}
+
+input[type="checkbox"].toggle-checkbox {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.profile-save-bar {
+  margin: 0.35rem 0 0.15rem;
+}
+
+.profile-save-btn {
+  width: 100%;
+  min-height: 42px;
+  font-weight: 600;
+}
+
+.org-card-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.org-card-meta,
+.bot-card-meta {
+  font-size: 0.78rem;
+}
+
+.bot-card-desc {
+  font-size: 0.84rem;
+}
+
+.org-inline-form {
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.org-inline-form > input,
+.org-inline-form > select {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.org-audit-row {
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.e2ee-fingerprint-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  padding: 0.42rem 0.58rem;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.e2ee-fingerprint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.e2ee-restore-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.e2ee-restore-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.media-link-anchor {
+  display: inline-block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.media-link-url {
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
 #modalHeader {
   display: flex;
   justify-content: space-between;
@@ -3394,6 +3560,7 @@ body.compact-feed .chat-item .avatar {
 .shared-media-tabs button {
   flex: 1 0 auto;
   white-space: nowrap;
+  min-height: 36px;
 }
 
 .shared-media-scroll {
@@ -4720,6 +4887,22 @@ button.wiki-page-card:hover:not(:disabled) {
   .admin-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .admin-kpi-cell:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .toggle-row,
+  .toggle-row-check {
+    min-height: 44px;
+  }
+  input[type="checkbox"].toggle-checkbox {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+  }
+  .e2ee-restore-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .admin-user-row,
   .admin-session-row {
     flex-wrap: wrap;
@@ -4893,6 +5076,9 @@ button.wiki-page-card:hover:not(:disabled) {
     grid-template-columns: repeat(2, 1fr);
   }
   body:has(#app[style*="flex"]) #sidebarNav #notifBtn {
+    display: none;
+  }
+  body:has(#app[style*="flex"]) #workspaceBar {
     display: none;
   }
 }

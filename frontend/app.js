@@ -555,7 +555,8 @@ initChatInfoRail(document, {
   showToast,
   onOpenWiki: openActiveWorkspaceWiki,
   onOpenFiles: () => {
-    const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId));
+    const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId))
+      || (state.workspaces || [])[0];
     if (ws) {
       void openWorkspaceMediaModal({
         workspaceId: ws.id, workspaceName: ws.name, workspaces: state.workspaces, api,

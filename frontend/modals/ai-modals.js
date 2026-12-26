@@ -13,7 +13,7 @@ export async function openAiToolsModal({
     return;
   }
 
-  openModal('AI-функции (strictly opt-in)', (body) => {
+  openModal('AI-функции (по явному согласию)', (body) => {
     const root = document.createElement('div');
     root.className = 'stack';
 
@@ -38,12 +38,13 @@ export async function openAiToolsModal({
 
         const mkToggle = (key, label) => {
           const row = document.createElement('label');
-          row.className = 'row';
-          row.style.justifyContent = 'space-between';
+          row.className = 'row toggle-row';
           const span = document.createElement('span');
+          span.className = 'toggle-label-text';
           span.textContent = label;
           const cb = document.createElement('input');
           cb.type = 'checkbox';
+          cb.className = 'toggle-checkbox';
           cb.checked = Boolean(policy[key]);
           cb.addEventListener('change', async () => {
             try {
@@ -73,14 +74,15 @@ export async function openAiToolsModal({
         root.appendChild(adminCard);
       }
 
-      const consentCard = document.createElement('div');
-      consentCard.className = 'card-item row';
-      consentCard.style.justifyContent = 'space-between';
-      const consentLabel = document.createElement('label');
-      consentLabel.htmlFor = 'aiUserConsentToggle';
+      const consentCard = document.createElement('label');
+      consentCard.className = 'card-item row toggle-row';
+      consentCard.htmlFor = 'aiUserConsentToggle';
+      const consentLabel = document.createElement('span');
+      consentLabel.className = 'toggle-label-text';
       consentLabel.textContent = 'Личное согласие на обработку моих запросов AI';
       const consentCb = document.createElement('input');
       consentCb.id = 'aiUserConsentToggle';
+      consentCb.className = 'toggle-checkbox';
       consentCb.type = 'checkbox';
       consentCb.checked = Boolean(status.user_opt_in);
       consentCb.addEventListener('change', async () => {

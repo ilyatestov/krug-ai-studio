@@ -1,14 +1,27 @@
 import { wireInlineConfirm } from '../ui.js';
 
+function mkBotField(id, labelText, placeholder) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-field';
+  const lbl = document.createElement('label');
+  lbl.className = 'modal-field-label';
+  lbl.htmlFor = id;
+  lbl.textContent = labelText;
+  const inp = document.createElement('input');
+  inp.id = id;
+  inp.placeholder = placeholder;
+  inp.setAttribute('aria-label', labelText);
+  wrap.append(lbl, inp);
+  return { wrap, inp };
+}
+
 export async function openWebhookDeliveriesModal({ api, formatTime, openModal, showToast }) {
   let statusFilter = 'all';
   openModal('Журнал доставок вебхуков', (body) => {
     const stack = document.createElement('div');
     stack.className = 'stack';
     const filterRow = document.createElement('div');
-    filterRow.className = 'row';
-    filterRow.style.flexWrap = 'wrap';
-    filterRow.style.gap = '6px';
+    filterRow.className = 'row modal-actions-wrap';
     const listWrap = document.createElement('div');
     listWrap.className = 'stack';
 
@@ -137,18 +150,13 @@ export async function openBotsCatalogModal({
         const card = document.createElement('div');
         card.className = 'card-item stack';
         const head = document.createElement('div');
-        head.className = 'row';
-        head.style.justifyContent = 'space-between';
-        head.style.flexWrap = 'wrap';
-        head.style.gap = '6px';
+        head.className = 'row row-between';
         const name = document.createElement('b');
         name.textContent = `${b.name} (@${b.slug})${b.is_active ? '' : ' [выкл]'}`;
         head.appendChild(name);
 
         const actions = document.createElement('div');
-        actions.className = 'row';
-        actions.style.flexWrap = 'wrap';
-        actions.style.gap = '6px';
+        actions.className = 'row modal-actions-wrap';
         if (currentChatId && b.kind !== 'builtin' && b.is_active) {
           const instBtn = document.createElement('button');
           instBtn.type = 'button';
@@ -203,12 +211,11 @@ export async function openBotsCatalogModal({
         head.appendChild(actions);
 
         const desc = document.createElement('div');
-        desc.style.fontSize = '0.84rem';
+        desc.className = 'bot-card-desc';
         desc.textContent = b.description || 'Интеграционный бот';
 
         const meta = document.createElement('div');
-        meta.style.fontSize = '0.78rem';
-        meta.style.opacity = '0.78';
+        meta.className = 'muted-text bot-card-meta';
         const cmdText = (b.commands || []).map((c) => c.usage).join(', ') || 'нет команд';
         meta.textContent = `Права: ${(b.permissions || []).join(', ')} · Лимит: ${b.rate_limit_per_min}/мин · Команды: ${cmdText}`;
 
@@ -217,20 +224,22 @@ export async function openBotsCatalogModal({
       }
 
       if (isAdmin) {
-        const title = document.createElement('b');
-        title.textContent = 'Добавить нового бота';
-        const slugInput = document.createElement('input');
-        slugInput.placeholder = 'slug (например, deploy_bot)';
-        slugInput.setAttribute('aria-label', 'Системное имя (slug) бота');
-        const nameInput = document.createElement('input');
-        nameInput.placeholder = 'Название бота';
-        nameInput.setAttribute('aria-label', 'Название бота');
-        const urlInput = document.createElement('input');
-        urlInput.placeholder = 'https://example.com/bot (необязательно)';
-        urlInput.setAttribute('aria-label', 'URL вебхука бота');
-        const cmdInput = document.createElement('input');
-        cmdInput.placeholder = 'Команды через запятую (например: status,deploy)';
-        cmdInput.setAttribute('aria-label', 'Slash-команды бота');
+        const title = Object.assign(document.createElement('div'), {
+          className: 'modal-section-heading',
+          textContent: 'Добавить нового бота',
+        });
+        const { wrap: slugField, inp: slugInput } = mkBotField(
+          'botSlugInput', 'Системное имя (slug)', 'slug (например, deploy_bot)'
+        );
+        const { wrap: nameField, inp: nameInput } = mkBotField(
+          'botNameInput', 'Название бота', 'Название бота'
+        );
+        const { wrap: urlField, inp: urlInput } = mkBotField(
+          'botWebhookInput', 'URL вебхука (необязательно)', 'https://example.com/bot'
+        );
+        const { wrap: cmdField, inp: cmdInput } = mkBotField(
+          'botCommandsInput', 'Slash-команды (через запятую)', 'status,deploy'
+        );
         const createBtn = document.createElement('button');
         createBtn.type = 'button';
         createBtn.className = 'sm';
@@ -305,7 +314,7 @@ export async function openBotsCatalogModal({
             showToast(err?.message || 'Не удалось создать бота');
           }
         });
-        stack.append(title, slugInput, nameInput, urlInput, cmdInput, createBtn);
+        stack.append(title, slugField, nameField, urlField, cmdField, createBtn);
       }
 
       body.appendChild(stack);

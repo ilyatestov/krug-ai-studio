@@ -5,6 +5,19 @@ function formatMb(bytes) {
   return `${mb.toFixed(mb < 10 ? 2 : 1)} МБ`;
 }
 
+function mkOrgField(id, labelText, el) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-field';
+  const lbl = document.createElement('label');
+  lbl.className = 'modal-field-label';
+  lbl.htmlFor = id;
+  lbl.textContent = labelText;
+  el.id = id;
+  el.setAttribute('aria-label', labelText);
+  wrap.append(lbl, el);
+  return wrap;
+}
+
 export async function openOrganizationsModal({
   api,
   formatTime,
@@ -42,17 +55,13 @@ export async function openOrganizationsModal({
       } else {
         for (const o of orgs) {
           const card = document.createElement('div');
-          card.className = 'card-item row';
-          card.style.justifyContent = 'space-between';
-          card.style.flexWrap = 'wrap';
-          card.style.gap = '6px';
+          card.className = 'card-item row row-between';
           const info = document.createElement('div');
-          info.style.minWidth = '0';
+          info.className = 'org-card-info';
           const title = document.createElement('b');
           title.textContent = `${o.name} (${o.slug})`;
           const meta = document.createElement('div');
-          meta.className = 'muted-text tabular-nums';
-          meta.style.fontSize = '0.78rem';
+          meta.className = 'muted-text tabular-nums org-card-meta';
           const retText = o.retention_days > 0 ? `${o.retention_days} дн.` : 'бессрочно';
           meta.textContent = `Квота: ${formatMb(o.quota?.used_bytes || 0)} / ${o.storage_quota_mb} МБ · Хранение: ${retText} · Пространств: ${o.workspace_count}`;
           info.append(title, meta);
@@ -79,32 +88,26 @@ export async function openOrganizationsModal({
         }
       }
 
-      const formTitle = document.createElement('b');
-      formTitle.textContent = 'Создать организацию';
-      const nameInp = document.createElement('input');
-      nameInp.placeholder = 'Название организации';
-      nameInp.setAttribute('aria-label', 'Название организации');
-      const slugInp = document.createElement('input');
-      slugInp.placeholder = 'slug (например, acme-corp)';
-      slugInp.setAttribute('aria-label', 'Slug организации');
+      const formTitle = Object.assign(document.createElement('div'), {
+        className: 'modal-section-heading',
+        textContent: 'Создать организацию',
+      });
+      const nameInp = Object.assign(document.createElement('input'), { placeholder: 'Название организации' });
+      const slugInp = Object.assign(document.createElement('input'), { placeholder: 'slug (например, acme-corp)' });
+      const nameField = mkOrgField('orgCreateNameInput', 'Название организации', nameInp);
+      const slugField = mkOrgField('orgCreateSlugInput', 'Идентификатор (slug)', slugInp);
       const limitsRow = document.createElement('div');
-      limitsRow.className = 'row';
-      limitsRow.style.flexWrap = 'wrap';
-      const quotaInp = document.createElement('input');
-      quotaInp.type = 'number';
-      quotaInp.min = '10';
-      quotaInp.value = '1024';
-      quotaInp.placeholder = 'Квота (МБ)';
-      quotaInp.style.flex = '1 1 130px';
-      quotaInp.setAttribute('aria-label', 'Квота хранения в МБ');
-      const retInp = document.createElement('input');
-      retInp.type = 'number';
-      retInp.min = '0';
-      retInp.value = '365';
-      retInp.placeholder = 'Срок хранения (дн.)';
-      retInp.style.flex = '1 1 130px';
-      retInp.setAttribute('aria-label', 'Срок хранения в днях');
-      limitsRow.append(quotaInp, retInp);
+      limitsRow.className = 'modal-fields-grid';
+      const quotaInp = Object.assign(document.createElement('input'), {
+        type: 'number', min: '10', value: '1024', placeholder: 'Квота (МБ)',
+      });
+      const retInp = Object.assign(document.createElement('input'), {
+        type: 'number', min: '0', value: '365', placeholder: 'Срок хранения (дн.)',
+      });
+      limitsRow.append(
+        mkOrgField('orgCreateQuotaInput', 'Квота хранения (МБ)', quotaInp),
+        mkOrgField('orgCreateRetentionInput', 'Срок хранения (дн.)', retInp)
+      );
 
       const createBtn = document.createElement('button');
       createBtn.type = 'button';
@@ -153,7 +156,7 @@ export async function openOrganizationsModal({
         });
       }
 
-      root.append(formTitle, nameInp, slugInp, limitsRow, createBtn);
+      root.append(formTitle, nameField, slugField, limitsRow, createBtn);
     };
 
     const ROLE_LABELS = {
@@ -229,23 +232,22 @@ export async function openOrganizationsModal({
         root.appendChild(retBtn);
       }
 
-      const membersTitle = document.createElement('b');
-      membersTitle.textContent = `Участники (${members.length})`;
+      const membersTitle = Object.assign(document.createElement('div'), {
+        className: 'modal-section-heading',
+        textContent: `Участники (${members.length})`,
+      });
       root.appendChild(membersTitle);
 
       for (const m of members) {
         const mRow = document.createElement('div');
-        mRow.className = 'card-item row';
-        mRow.style.justifyContent = 'space-between';
-        mRow.style.flexWrap = 'wrap';
-        mRow.style.gap = '6px';
+        mRow.className = 'card-item row row-between';
 
         const mInfo = document.createElement('div');
+        mInfo.className = 'org-card-info';
         const mName = document.createElement('b');
         mName.textContent = m.display_name ? `${m.display_name} (@${m.username})` : `@${m.username}`;
         const mRole = document.createElement('div');
-        mRole.className = 'muted-text';
-        mRole.style.fontSize = '0.78rem';
+        mRole.className = 'muted-text org-card-meta';
         mRole.textContent = ROLE_LABELS[m.role] || m.role;
         mInfo.append(mName, mRole);
         mRow.appendChild(mInfo);
@@ -281,11 +283,9 @@ export async function openOrganizationsModal({
 
       if (canManage) {
         const addMemberBox = document.createElement('div');
-        addMemberBox.className = 'row';
-        addMemberBox.style.flexWrap = 'wrap';
+        addMemberBox.className = 'row org-inline-form';
         const userInp = document.createElement('input');
         userInp.placeholder = 'Логин участника (@username)';
-        userInp.style.flex = '1 1 160px';
         userInp.setAttribute('aria-label', 'Логин участника организации');
 
         const roleSel = document.createElement('select');
@@ -335,22 +335,21 @@ export async function openOrganizationsModal({
         root.appendChild(addMemberBox);
       }
 
-      const wsTitle = document.createElement('b');
-      wsTitle.textContent = `Рабочие пространства (${workspaces.length})`;
+      const wsTitle = Object.assign(document.createElement('div'), {
+        className: 'modal-section-heading',
+        textContent: `Рабочие пространства (${workspaces.length})`,
+      });
       root.appendChild(wsTitle);
 
       if (workspaces.length === 0) {
         const wsEmpty = document.createElement('div');
-        wsEmpty.className = 'card-item muted-text';
-        wsEmpty.style.fontSize = '0.82rem';
+        wsEmpty.className = 'card-item muted-text org-card-meta';
         wsEmpty.textContent = 'К организации ещё не привязано ни одного рабочего пространства.';
         root.appendChild(wsEmpty);
       } else {
         for (const ws of workspaces) {
           const wsRow = document.createElement('div');
-          wsRow.className = 'card-item row';
-          wsRow.style.justifyContent = 'space-between';
-          wsRow.style.flexWrap = 'wrap';
+          wsRow.className = 'card-item row row-between';
           const wsName = document.createElement('b');
           wsName.textContent = ws.name;
           wsRow.appendChild(wsName);
@@ -386,10 +385,8 @@ export async function openOrganizationsModal({
           const availableWs = allWs.filter((w) => !linkedIds.has(Number(w.id)));
           if (availableWs.length > 0) {
             const linkRow = document.createElement('div');
-            linkRow.className = 'row';
-            linkRow.style.flexWrap = 'wrap';
+            linkRow.className = 'row org-inline-form';
             const wsSel = document.createElement('select');
-            wsSel.style.flex = '1 1 160px';
             wsSel.setAttribute('aria-label', 'Выбор рабочего пространства для привязки');
             for (const w of availableWs) {
               const opt = document.createElement('option');
@@ -429,20 +426,20 @@ export async function openOrganizationsModal({
       try {
         const auditRes = await api(`/orgs/${org.id}/audit?limit=15`);
         const entries = auditRes?.entries || [];
-        const audTitle = document.createElement('b');
-        audTitle.textContent = `Аудит организации (${entries.length})`;
+        const audTitle = Object.assign(document.createElement('div'), {
+          className: 'modal-section-heading',
+          textContent: `Аудит организации (${entries.length})`,
+        });
         root.appendChild(audTitle);
         if (entries.length === 0) {
           const emptyAud = document.createElement('div');
-          emptyAud.className = 'card-item muted-text';
-          emptyAud.style.fontSize = '0.82rem';
+          emptyAud.className = 'card-item muted-text org-card-meta';
           emptyAud.textContent = 'Записей аудита пока нет.';
           root.appendChild(emptyAud);
         }
         for (const a of entries.slice(0, 10)) {
           const row = document.createElement('div');
-          row.className = 'card-item tabular-nums';
-          row.style.fontSize = '0.78rem';
+          row.className = 'card-item tabular-nums org-audit-row';
           row.textContent = `${formatTime(a.created_at)} · ${a.username || 'system'} · ${a.action} ${a.details || ''}`;
           root.appendChild(row);
         }
@@ -458,15 +455,12 @@ export async function openOrganizationsModal({
           const trTitle = document.createElement('b');
           trTitle.textContent = 'Передать владение организацией';
           const trHint = document.createElement('div');
-          trHint.className = 'muted-text';
-          trHint.style.fontSize = '0.78rem';
+          trHint.className = 'muted-text org-card-meta';
           trHint.textContent = 'Вы станете администратором, а выбранный участник — новым владельцем.';
 
           const trRow = document.createElement('div');
-          trRow.className = 'row';
-          trRow.style.flexWrap = 'wrap';
+          trRow.className = 'row org-inline-form';
           const trSel = document.createElement('select');
-          trSel.style.flex = '1 1 160px';
           trSel.setAttribute('aria-label', 'Новый владелец организации');
           for (const c of candidates) {
             const opt = document.createElement('option');

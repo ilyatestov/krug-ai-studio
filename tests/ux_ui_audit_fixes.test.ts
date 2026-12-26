@@ -2079,4 +2079,191 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.equal(openBraces, closeBraces, 'styles.css braces must stay balanced');
   });
 
+  it('32. Stage 3 AI/Profile/Org/Bot/E2EE forms, Media links, desktop workspaceBar deduplication, mobile KPI grid', async () => {
+    for (const rel of [
+      'app.js',
+      'modals/ai-modals.js',
+      'modals/user-modals.js',
+      'modals/org-modals.js',
+      'modals/bot-modals.js',
+      'modals/e2ee-modals.js',
+      'modals/media-modals.js',
+    ]) {
+      const src = fs.readFileSync(path.join(FRONTEND_DIR, rel), 'utf8');
+      assert.ok(src.trimEnd().split('\n').length <= 580, `${rel} must stay <= 580 lines`);
+    }
+
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const prevCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { subtle: {} },
+    });
+
+    try {
+      const { openAiToolsModal } = await import('../frontend/modals/ai-modals.js');
+      let aiTitle = '';
+      const aiBody = makeNode('div');
+      await openAiToolsModal({
+        api: async () => ({
+          api_configured: true,
+          is_admin: true,
+          user_opt_in: false,
+          supported_langs: [{ code: 'ru', label: 'Русский' }],
+          policy: { enabled: true, summaries_enabled: true },
+        }),
+        openModal: (t: string, render: (b: FakeNode) => void) => {
+          aiTitle = t;
+          render(aiBody);
+        },
+        showToast: () => {},
+      });
+      assert.equal(aiTitle, 'AI-функции (по явному согласию)');
+      assert.ok(aiBody.querySelector('.toggle-row')?.querySelector('.toggle-checkbox'), 'AI modal toggles must use .toggle-row + .toggle-checkbox');
+
+      const { openProfileModal } = await import('../frontend/modals/user-modals.js');
+      const profileBody = makeNode('div');
+      await openProfileModal({
+        currentUser: { id: 1, username: 'alice', role: 'admin' },
+        setCurrentUser: () => {},
+        api: async (url: string) => {
+          if (url === '/auth/me') {
+            return {
+              id: 1, username: 'alice', role: 'admin', display_name: 'Алиса',
+              bio: '', email: 'alice@krug.local', notify_enabled: 1,
+              privacy_online_visible: 1, privacy_show_email: 0,
+            };
+          }
+          if (url === '/auth/sessions') {
+            return { sessions: [{ id: 10, ip_address: '127.0.0.1' }] };
+          }
+          return {};
+        },
+        fetchAvatarUrl: async () => '',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(profileBody),
+        closeModal: () => {},
+        showToast: () => {},
+        enableWebPush: async () => {},
+        initSession: () => {},
+        hasAndroidSettings: false,
+        onAndroidSettings: () => {},
+        onCompactChange: () => {},
+        onTextScaleChange: () => {},
+        onSidebarCollapsedChange: () => {},
+        onProfileUpdated: () => {},
+      });
+      assert.ok(profileBody.querySelector('.profile-modal-view'));
+      const fieldLabels = profileBody.querySelectorAll('.modal-field-label').map((l) => l.textContent);
+      assert.deepEqual(fieldLabels, ['Отображаемое имя', 'О себе', 'Email', 'Размер текста и интерфейса']);
+      assert.ok(profileBody.querySelector('.profile-save-bar')?.querySelector('.profile-save-btn'), 'Profile save button must live inside .profile-save-bar');
+      assert.equal(profileBody.querySelector('.modal-sub-heading')?.textContent, 'Активные сессии (1)');
+      assert.deepEqual(
+        profileBody.querySelectorAll('.modal-section-heading').map((h) => h.textContent),
+        ['Профиль', 'Приватность и уведомления', 'Внешний вид', 'Безопасность и устройства']
+      );
+
+      const { openOrganizationsModal } = await import('../frontend/modals/org-modals.js');
+      const orgBody = makeNode('div');
+      await openOrganizationsModal({
+        api: async () => ({ organizations: [] }),
+        formatTime: () => '12:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(orgBody),
+        closeModal: () => {},
+        showToast: () => {},
+      });
+      assert.ok(orgBody.querySelector('.modal-fields-grid'));
+      assert.deepEqual(
+        orgBody.querySelectorAll('.modal-field-label').map((l) => l.textContent),
+        ['Название организации', 'Идентификатор (slug)', 'Квота хранения (МБ)', 'Срок хранения (дн.)']
+      );
+
+      const { openBotsCatalogModal } = await import('../frontend/modals/bot-modals.js');
+      const botBody = makeNode('div');
+      await openBotsCatalogModal({
+        api: async () => ({ bots: [] }),
+        currentChatId: 1,
+        isAdmin: true,
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(botBody),
+        closeModal: () => {},
+        showToast: () => {},
+        onReopen: () => {},
+      });
+      assert.equal(botBody.querySelector('.modal-section-heading')?.textContent, 'Добавить нового бота');
+      assert.equal(botBody.querySelectorAll('.modal-field-label').length, 4);
+
+      const { openE2eeModal } = await import('../frontend/modals/e2ee-modals.js');
+      const e2eeBody = makeNode('div');
+      await openE2eeModal({
+        currentChatId: 1,
+        currentUser: { id: 1 },
+        api: async () => ({ e2ee_enabled: true, safety_fingerprint: '1111 2222 3333' }),
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(e2eeBody),
+        closeModal: () => {},
+        showToast: () => {},
+      });
+      assert.ok(e2eeBody.querySelector('.e2ee-fingerprint-code'));
+      assert.ok(
+        e2eeBody.querySelectorAll('button').some((b) => b.textContent === 'Копировать отпечаток'),
+        'E2EE modal must provide Copy Fingerprint button'
+      );
+      assert.ok(e2eeBody.querySelector('.e2ee-restore-row'));
+
+      const { openSharedMediaModal } = await import('../frontend/modals/media-modals.js');
+      const mediaBody = makeNode('div');
+      await openSharedMediaModal({
+        chatId: 1,
+        api: async () => ({
+          counts: { media: 0, files: 0, voice: 0, links: 1 },
+          items: [{
+            kind: 'links',
+            message_id: 42,
+            created_at: 1700000000,
+            sender_username: 'alice',
+            url: 'https://example.com/ARCHITECTURE.md',
+            link_preview: { title: 'Архитектура проекта' },
+          }],
+        }),
+        fetchFileBlob: async () => new Blob(),
+        thumbUrlCache: new Map(),
+        formatTime: () => '12:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(mediaBody),
+        closeModal: () => {},
+        showToast: () => {},
+        onOpenLightbox: () => {},
+        onJumpToMessage: () => {},
+      });
+      const linksTab = mediaBody.querySelectorAll('button').find((t) => t.textContent.startsWith('Ссылки'))!;
+      linksTab.click();
+      const linkAnchor = mediaBody.querySelector('.media-link-anchor');
+      const linkUrl = mediaBody.querySelector('.media-link-url');
+      assert.equal(linkAnchor?.textContent, 'Архитектура проекта');
+      assert.equal(linkUrl?.textContent, 'https://example.com/ARCHITECTURE.md');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevCrypto) Object.defineProperty(globalThis, 'crypto', prevCrypto);
+    }
+
+    const appSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'app.js'), 'utf8');
+    assert.ok(appSrc.includes('|| (state.workspaces || [])[0]'), 'Rail files button must fall back to first workspace');
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('.admin-kpi-cell:last-child:nth-child(odd)'));
+    assert.ok(css.includes('body:has(#app[style*="flex"]) #workspaceBar {\n    display: none;'));
+    assert.ok(css.includes('.toggle-row'));
+    assert.ok(css.includes('.profile-save-bar'));
+    assert.ok(css.includes('.media-link-url'));
+    const openBraces = (css.match(/\{/g) || []).length;
+    const closeBraces = (css.match(/\}/g) || []).length;
+    assert.equal(openBraces, closeBraces, 'styles.css braces must stay balanced');
+  });
+
 });

@@ -1,3 +1,57 @@
+## 0P. Этап 3 визуальной доводки — AI/Profile/Org/Bot/E2EE/Media, desktop `#workspaceBar` и mobile KPI (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
+
+- **Прочитан актуальный `GPT_HANDOFF.md`**: база координации — `ilyatestov/krug/main` (`96ac3623`, §0R); в текущем цикле пользователь согласовал самостоятельное продолжение Stage 3 в `ilyatestov/krug-ai-studio` по трём согласованным направлениям из `§0O` / `UX_UI_AUDIT.md §15`.
+- **Границы соблюдены**: изменены только клиентские и тестовые/документационные файлы (`frontend/app.js`, `frontend/modals/ai-modals.js`, `frontend/modals/user-modals.js`, `frontend/modals/org-modals.js`, `frontend/modals/bot-modals.js`, `frontend/modals/e2ee-modals.js`, `frontend/modals/media-modals.js`, `frontend/styles.css`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`). Не затрагивались: `src/**`, SQL, миграции, backend ACL, API-контракты, `frontend/sw.js` (`krug-shell-v54`), `android/**` и `ilyatestov/krug`.
+- **Сохранённые контракты**: `#profileBtn`, `#themeBtn`, `#workspaceSelect`, `#aiUserConsentToggle` и точные 4 `.modal-section-heading` в `user-modals.js` сохранены без изменений.
+
+### Выполнено (3 направления Stage 3)
+
+1. **Формы и чекбоксы (`ai-modals.js`, `user-modals.js`, `styles.css`)**:
+   - В `ai-modals.js` (`346` строк) заголовок русифицирован до `'AI-функции (по явному согласию)'`, переключатели оформлены единым классом `.toggle-row` + `.toggle-checkbox` + `.toggle-label-text` (полная ширина подписей без сжатия).
+   - В `user-modals.js` (`559` строк) поля имени/био/email/масштаба получили явные `<label class="modal-field-label">`, чекбоксы — `.toggle-row.toggle-row-check`, кнопка сохранения — полную ширину `.profile-save-bar .profile-save-btn`, а подзаголовок активных сессий переведён на `.modal-sub-heading`.
+2. **Вторичные модалки и 5-я KPI-ячейка админки (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`, `styles.css`)**:
+   - В `org-modals.js` (`527` строк) и `bot-modals.js` (`325` строк) добавлены `<label>`, единицы (`МБ`, `дн.`), `.modal-fields-grid` (`2` колонки → `1` на `<= 480px`), `.modal-section-heading` и CSS-классы вместо inline-стилей.
+   - В `e2ee-modals.js` (`260` строк) добавлена кнопка `'Копировать отпечаток'`, моноширинный блок `.e2ee-fingerprint-code`, явный `<label>` восстановления и адаптивная строка `.e2ee-restore-row` (на `<= 720px` input + кнопка стекаются вертикально).
+   - В `media-modals.js` (`539` строк) заголовок ссылки (`.media-link-anchor`) отделён от строки URL (`.media-link-url`), исключив разрывы посередине слова, а вкладки `.shared-media-tabs button` увеличены на desktop до `min-height: 36px`.
+   - В `styles.css` (`@media (max-width: 720px)`) нечётная 5-я KPI-карточка админки (`.admin-kpi-cell:last-child:nth-child(odd)`) растягивается на `grid-column: 1 / -1`.
+3. **Desktop `#workspaceBar` и `#railFilesBtn` (`styles.css`, `app.js`)**:
+   - На `>= 1040px` правило `body:has(#app[style*="flex"]) #workspaceBar { display: none; }` убирает визуальный дубль переключателя пространств (сохраняя `#workspaceSelect` в DOM для mobile/E2E).
+   - В `app.js` (`577` строк) `#railFilesBtn` (`onOpenFiles`) при режиме «Все пространства» открывает материалы первого доступного пространства (`|| (state.workspaces || [])[0]`).
+
+### Проверки (Stage 3 QA)
+
+- `npm test`: **`229/229` pass** (`62` suites, `0` fail; новый регрессионный тест **#32**).
+- `npm run build` (`compile_applet`) и `npm run lint` (`lint_applet`: `tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`): pass (`50` JS files, все правки `<= 580` строк).
+- `playwright-cli` (`http://localhost:3000/ui/`, `1440×900` light/dark, `390×844` light/dark, мок-API/WS): `0` console errors, `0` page errors, `0` horizontal overflow, все touch-кнопки в модалках mobile `44px`, KPI `'Файлы'` `356px` на 3-й строке, `.playwright-cli/` удалена.
+- Ожидание дальнейших действий: пользователь может опубликовать Stage 3 в `ilyatestov/krug-ai-studio/main` через **GitHub Sync**.
+
+---
+
+## 0O. Этап 0 для этапа 3 — аудит оставшихся экранов и синхронизация с `GPT_HANDOFF.md` (`96ac3623`, `2026-12-26 UTC`, `AUDIT_ONLY`)
+
+- **Прочитан актуальный `GPT_HANDOFF.md`**: `ilyatestov/krug/main` = `96ac3623` (`§0R`: PR #112 merged `0802c880`, Issue #110 закрыт, открыт Issue #113 по транзакционному ACL чтения файлов — исключительно backend, пересечений с UI-аудитом нет).
+- **Статус этапа 2**: опубликован в `ilyatestov/krug-ai-studio/main` на `f89663272cbd9b9db9ce82be35a5ce3608542200` (ожидает ревью GPT после `96ac3623`).
+- **Границы соблюдены (ZERO CODE EDITS)**: в рамках этапа 0 не изменялся ни один файл кода, тестов, `frontend/sw.js` (`krug-shell-v54`), `android/**`, `src/**` или `ilyatestov/krug`. Обновлены только `frontend/UX_UI_AUDIT.md` (`§15`) и `AI_STUDIO_HANDOFF.md` (`§0O`).
+
+### Краткая сводка этапа 0 для этапа 3 (`1440×900` light/dark, `390×844` light/dark, `playwright-cli`)
+
+Проверены оставшиеся экраны: **Профиль и настройки**, **Карточка профиля пользователя**, **Поиск (`Ctrl+K`)**, **Файлы / Материалы чата**, **Боты**, **Организации**, **AI-функции**, **E2EE** и **Мобильная админка**. Подробные метрики и доказательства записаны в `frontend/UX_UI_AUDIT.md` (`§15`). Выявлено 5 основных проблем:
+
+1. **`AI-функции` (`frontend/modals/ai-modals.js`)**: из-за глобального `input { width: 100% }` без `width: auto; flex-shrink: 0` у чекбоксов все 6 подписей сжимаются в узкие колонки; англицизм `(strictly opt-in)` в заголовке.
+2. **`Профиль и настройки` (`frontend/modals/user-modals.js`)**: поля имени, о себе и email без видимых `<label>` (только `placeholder`); кнопка сохранения в середине прокрутки (секция безопасности уходит ниже экрана); чекбоксы `13×13px` и мелкие кнопки `.sm` (`28px`).
+3. **Вторичные модалки (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`)**: числовые поля квоты/хранения без подписей и единиц (`МБ`/`дн.`), inline-стили и нехватка `.modal-section-heading` в `Организациях`; поля без `<label>` в `Ботах`; обрезанный placeholder ввода фразы рядом с `Восстановить` на `390px` и отсутствие копирования отпечатка в `E2EE`; разрыв длинных URL в скобках и невысокие вкладки `28px` в `Материалах чата`.
+4. **Мобильная админка (`frontend/styles.css`, `390×844`)**: нечётная 5-я KPI-карточка (`Файлы`) оставляет справа 50% пустоты в 3-й строке.
+5. **Оболочка desktop и `#railFilesBtn` (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`)**: видимый дубль `#workspaceBar` (`#workspaceSelect`) под `#savedChatBtn` рядом с `#railWorkspaceBtn` на desktop; отличие fallback у `#railFilesBtn` при «Все пространства».
+
+### Запрос на согласование этапа 3 (3 направления)
+
+Просим пользователя / GPT согласовать запуск **Этапа 3** по 3 ограниченным направлениям (код начнём менять только после подтверждения; `sw.js` и `src/**` не затрагиваются без отдельного запроса):
+1. Формы, чекбоксы и вертикальный ритм в `user-modals.js` и `ai-modals.js`.
+2. Полировка вторичных модалок (`org-modals.js`, `bot-modals.js`, `e2ee-modals.js`, `media-modals.js`) и растяжение 5-й KPI-ячейки админки на `<= 720px`.
+3. Скрытие дублирующего `#workspaceBar` на desktop (с сохранением `#workspaceSelect` в DOM для mobile/E2E) и решение по `#railFilesBtn`.
+
+---
+
 ## 0N. Ответ на `GPT_HANDOFF.md` §0P и §0Q (`ab30521c`) + Этап 2 визуальной доводки (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
 
 - **Прочитан актуальный `GPT_HANDOFF.md`**: `ilyatestov/krug/main` = `ab30521c74cee381c3eacfff055262e00d6dc8ec` (`2026-12-26T19:32:23Z`, `docs: track Wiki ACL transaction PR 112`, разделы `§0P` и `§0Q`).

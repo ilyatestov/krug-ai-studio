@@ -110,12 +110,20 @@ function mkEmptyCard(text) {
   return Object.assign(document.createElement('div'), { className: 'card-item muted-text', textContent: text });
 }
 
-function mkTextInput(placeholder, value = '') {
-  const el = document.createElement('input');
-  el.placeholder = placeholder;
-  el.setAttribute('aria-label', placeholder);
-  if (value) el.value = value;
-  return el;
+function mkLabeledInput(id, labelText, placeholder, value = '') {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-field';
+  const lbl = document.createElement('label');
+  lbl.className = 'modal-field-label';
+  lbl.htmlFor = id;
+  lbl.textContent = labelText;
+  const inp = document.createElement('input');
+  inp.id = id;
+  inp.placeholder = placeholder;
+  inp.setAttribute('aria-label', labelText);
+  if (value) inp.value = value;
+  wrap.append(lbl, inp);
+  return { wrap, inp };
 }
 
 export async function openProfileModal({
@@ -126,7 +134,7 @@ export async function openProfileModal({
     const [me, sessData] = await Promise.all([api('/auth/me'), api('/auth/sessions')]);
     openModal('Профиль и настройки', (body) => {
       const stack = document.createElement('div');
-      stack.className = 'stack';
+      stack.className = 'stack profile-modal-view';
 
       const headerRow = document.createElement('div');
       headerRow.className = 'avatar-edit-row';
@@ -201,21 +209,38 @@ export async function openProfileModal({
       avRight.append(info, avBtns);
       headerRow.append(avEl, avRight);
 
-      const nameInp = mkTextInput('Отображаемое имя', me.display_name || '');
-      const bioInp = mkTextInput('О себе', me.bio || '');
-      const emailInp = mkTextInput('Email', me.email || '');
+      const { wrap: nameField, inp: nameInp } = mkLabeledInput(
+        'profileDisplayNameInput',
+        'Отображаемое имя',
+        'Как вас будут видеть коллеги',
+        me.display_name || ''
+      );
+      const { wrap: bioField, inp: bioInp } = mkLabeledInput(
+        'profileBioInput',
+        'О себе',
+        'Должность, команда или статус',
+        me.bio || ''
+      );
+      const { wrap: emailField, inp: emailInp } = mkLabeledInput(
+        'profileEmailInput',
+        'Email',
+        'name@company.com',
+        me.email || ''
+      );
 
       const mkSectionHeading = (title) =>
         Object.assign(document.createElement('div'), { className: 'modal-section-heading', textContent: title });
       const makeCheckboxRow = (checked, text) => {
         const chk = document.createElement('input');
         chk.type = 'checkbox';
-        chk.style.width = 'auto';
+        chk.className = 'toggle-checkbox';
         chk.checked = checked;
         const lbl = document.createElement('label');
-        lbl.className = 'row';
-        lbl.style.margin = '0.2rem 0';
-        lbl.append(chk, document.createTextNode(text));
+        lbl.className = 'row toggle-row toggle-row-check';
+        const span = document.createElement('span');
+        span.className = 'toggle-label-text';
+        span.textContent = text;
+        lbl.append(chk, span);
         return { chk, lbl };
       };
 
@@ -229,11 +254,11 @@ export async function openProfileModal({
         if (typeof onCompactChange === 'function') onCompactChange(active);
       });
 
-      const scaleLbl = document.createElement('label');
-      scaleLbl.className = 'stack';
-      scaleLbl.style.margin = '0.2rem 0';
-      const scaleTitle = document.createElement('span');
-      scaleTitle.className = 'muted-text';
+      const scaleLbl = document.createElement('div');
+      scaleLbl.className = 'modal-field';
+      const scaleTitle = document.createElement('label');
+      scaleTitle.className = 'modal-field-label';
+      scaleTitle.htmlFor = 'profileTextScaleSelect';
       scaleTitle.textContent = 'Размер текста и интерфейса';
       const scaleSelect = document.createElement('select');
       scaleSelect.id = 'profileTextScaleSelect';
@@ -265,9 +290,13 @@ export async function openProfileModal({
         if (typeof onSidebarCollapsedChange === 'function') onSidebarCollapsedChange(collapsed);
       });
 
+      const saveBar = document.createElement('div');
+      saveBar.className = 'profile-save-bar';
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
+      saveBtn.className = 'profile-save-btn';
       saveBtn.textContent = 'Сохранить профиль и настройки';
+      saveBar.appendChild(saveBtn);
       saveBtn.addEventListener('click', async () => {
         saveBtn.disabled = true;
         try {
@@ -390,8 +419,7 @@ export async function openProfileModal({
       });
 
       const pushRow = document.createElement('div');
-      pushRow.className = 'row';
-      Object.assign(pushRow.style, { flexWrap: 'wrap', gap: '6px' });
+      pushRow.className = 'row modal-actions-wrap';
       const pushEnBtn = document.createElement('button');
       pushEnBtn.type = 'button';
       pushEnBtn.className = 'secondary sm';
@@ -420,12 +448,12 @@ export async function openProfileModal({
       stack.append(
         headerRow,
         mkSectionHeading('Профиль'),
-        nameInp, bioInp, emailInp,
+        nameField, bioField, emailField,
         mkSectionHeading('Приватность и уведомления'),
         notifyLbl, onlineLbl, showEmailLbl,
         mkSectionHeading('Внешний вид'),
         compactLbl, scaleLbl, sidebarCollapsedLbl,
-        saveBtn,
+        saveBar,
         mkSectionHeading('Безопасность и устройства'),
         tfaBtn, pushRow
       );
@@ -452,8 +480,8 @@ export async function openProfileModal({
 
       const sessions = sessData.sessions || [];
       let sessCount = sessions.length;
-      const sessTitle = document.createElement('b');
-      sessTitle.style.marginTop = '0.4rem';
+      const sessTitle = document.createElement('div');
+      sessTitle.className = 'modal-sub-heading';
       sessTitle.textContent = `Активные сессии (${sessCount})`;
       const sessWrap = document.createElement('div');
       sessWrap.className = 'stack';
@@ -463,8 +491,7 @@ export async function openProfileModal({
       if (sessions.length === 0) renderSessEmpty();
       for (const s of sessions.slice(0, 5)) {
         const card = document.createElement('div');
-        card.className = 'card-item row tabular-nums';
-        Object.assign(card.style, { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' });
+        card.className = 'card-item row row-between tabular-nums';
         const span = document.createElement('span');
         span.textContent = `#${s.id} · ${s.ip_address || 'local'}`;
         const rev = document.createElement('button');

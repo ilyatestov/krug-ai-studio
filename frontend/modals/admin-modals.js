@@ -1,3 +1,4 @@
+import { setButtonIcon } from '../icons.js';
 import { wireInlineConfirm } from '../ui.js';
 import { openBotsCatalogModal, openWebhookDeliveriesModal } from './bot-modals.js';
 import { openOrganizationsModal } from './org-modals.js';
@@ -27,17 +28,34 @@ export async function openAdminModal({
     ]);
     openModal('Панель администратора', (body) => {
       const stack = document.createElement('div');
-      stack.className = 'stack';
-      const statCard = document.createElement('div');
-      statCard.className = 'card-item tabular-nums';
-      statCard.textContent = `Пользователи: ${stats.users_total} (онлайн: ${stats.users_online}) · Чаты: ${stats.chats_total} · Сообщения: ${stats.messages_total} · Файлы: ${stats.files_total}`;
+      stack.className = 'stack admin-modal-view';
+      const kpiGrid = document.createElement('div');
+      kpiGrid.className = 'admin-kpi-grid tabular-nums';
+      for (const [val, label] of [
+        [stats.users_total, 'Пользователи'],
+        [stats.users_online, 'Онлайн'],
+        [stats.chats_total, 'Чаты'],
+        [stats.messages_total, 'Сообщения'],
+        [stats.files_total, 'Файлы'],
+      ]) {
+        const cell = document.createElement('div');
+        cell.className = 'admin-kpi-cell';
+        const num = document.createElement('div');
+        num.className = 'admin-kpi-val';
+        num.textContent = String(val ?? 0);
+        const cap = document.createElement('div');
+        cap.className = 'admin-kpi-label';
+        cap.textContent = label;
+        cell.append(num, cap);
+        kpiGrid.appendChild(cell);
+      }
+
       const cacheCard = document.createElement('div');
-      cacheCard.className = 'card-item tabular-nums';
-      cacheCard.textContent = `Кэш: hits=${metricsData.cache.hits}, misses=${metricsData.cache.misses}, hit_rate=${metricsData.cache.hit_rate_percent}% · Запросы: ${metricsData.metrics.counters.requests_total || 0} · RAM: ${metricsData.metrics.memory_mb.heap_used} МБ · Рендер: ${renderMetrics.messagesMs.toFixed(1)} мс`;
+      cacheCard.className = 'card-item tabular-nums admin-metrics-row';
+      cacheCard.textContent = `Кэш: ${metricsData.cache.hit_rate_percent}% попаданий (${metricsData.cache.hits} / ${metricsData.cache.misses}) · Запросы: ${metricsData.metrics.counters.requests_total || 0} · RAM: ${metricsData.metrics.memory_mb.heap_used} МБ · Рендер: ${renderMetrics.messagesMs.toFixed(1)} мс`;
 
       const toolsRow = document.createElement('div');
-      toolsRow.className = 'row';
-      toolsRow.style.flexWrap = 'wrap';
+      toolsRow.className = 'admin-tools-grid';
 
       const mkTool = (label, handler) => {
         const b = document.createElement('button');
@@ -126,8 +144,9 @@ export async function openAdminModal({
       );
 
       const usersTitle = document.createElement('b');
-      usersTitle.textContent = 'Пользователи';
-      stack.append(statCard, cacheCard, toolsRow, usersTitle);
+      usersTitle.className = 'admin-section-title';
+      usersTitle.textContent = `Пользователи (${(usersData.items || []).length})`;
+      stack.append(kpiGrid, cacheCard, toolsRow, usersTitle);
 
       const usersList = usersData.items || [];
       if (usersList.length === 0) {
@@ -223,6 +242,7 @@ export async function openAdminModal({
       const activeSessions = Array.isArray(sessionsData?.sessions) ? sessionsData.sessions : [];
       const sessTitle = document.createElement('b');
       sessTitle.id = 'adminSessionsTitle';
+      sessTitle.className = 'admin-section-title';
       sessTitle.textContent = `Активные сессии (${activeSessions.length})`;
       stack.appendChild(sessTitle);
       if (activeSessions.length === 0) {
@@ -264,6 +284,7 @@ export async function openAdminModal({
       const rbacRoles = Array.isArray(rbacData?.roles) ? rbacData.roles : [];
       if (rbacRoles.length > 0) {
         const rbacTitle = document.createElement('b');
+        rbacTitle.className = 'admin-section-title';
         rbacTitle.textContent = 'Матрица ролей (RBAC)';
         stack.appendChild(rbacTitle);
         const rbacCard = document.createElement('div');
@@ -279,6 +300,7 @@ export async function openAdminModal({
 
       const hooksList = hooksData.webhooks || [];
       const hookTitle = document.createElement('b');
+      hookTitle.className = 'admin-section-title';
       hookTitle.textContent = `Вебхуки (${hooksList.length})`;
       stack.appendChild(hookTitle);
       if (hooksList.length === 0) {
@@ -289,38 +311,40 @@ export async function openAdminModal({
       }
       for (const h of hooksList) {
         const row = document.createElement('div');
-        row.className = 'card-item row';
-        row.style.justifyContent = 'space-between';
-        row.style.flexWrap = 'wrap';
-        row.style.gap = '6px';
+        row.className = 'card-item admin-webhook-row';
         const txt = document.createElement('span');
-        txt.style.wordBreak = 'break-word';
+        txt.className = 'admin-webhook-url';
         txt.textContent = `[${h.channel || 'generic'}] ${h.event} → ${h.url}`;
         const del = document.createElement('button');
         del.type = 'button';
-        del.className = 'danger sm';
+        del.className = 'danger sm icon-btn';
         del.setAttribute('aria-label', `Удалить вебхук ${h.event}`);
         del.title = 'Удалить вебхук';
-        wireInlineConfirm(del, '✕', 'Точно удалить?', async () => {
-          try {
-            await api(`/webhooks/${h.id}`, { method: 'DELETE' });
-            closeModal();
-            reopenAdmin();
-            return true;
-          } catch (err) {
-            showToast(err?.message || 'Не удалось удалить вебхук');
-            return false;
-          }
-        });
+        setButtonIcon(del, 'trash', '', 14);
+        wireInlineConfirm(
+          del,
+          null,
+          'Точно удалить?',
+          async () => {
+            try {
+              await api(`/webhooks/${h.id}`, { method: 'DELETE' });
+              closeModal();
+              reopenAdmin();
+              return true;
+            } catch (err) {
+              showToast(err?.message || 'Не удалось удалить вебхук');
+              return false;
+            }
+          },
+          { onReset: (b) => setButtonIcon(b, 'trash', '', 14) }
+        );
         row.append(txt, del);
         stack.appendChild(row);
       }
 
       const hookForm = document.createElement('div');
-      hookForm.className = 'row';
-      hookForm.style.flexWrap = 'wrap';
+      hookForm.className = 'admin-webhook-form';
       const hookCh = document.createElement('select');
-      hookCh.style.flex = '1';
       hookCh.setAttribute('aria-label', 'Канал вебхука');
       for (const [val, label] of [
         ['generic', 'Generic JSON'],
@@ -333,7 +357,6 @@ export async function openAdminModal({
         hookCh.appendChild(o);
       }
       const hookEv = document.createElement('select');
-      hookEv.style.flex = '1';
       hookEv.setAttribute('aria-label', 'Событие вебхука');
       for (const ev of ['new_message', 'security_alert', 'chat_created', 'member_added', 'file_uploaded', 'system_error']) {
         const o = document.createElement('option');
@@ -381,6 +404,7 @@ export async function openAdminModal({
       stack.appendChild(hookForm);
 
       const audTitle = document.createElement('b');
+      audTitle.className = 'admin-section-title';
       audTitle.textContent = 'Последние события аудита';
       stack.appendChild(audTitle);
       const audEntries = (auditData.entries || []).slice(0, 6);
@@ -392,19 +416,19 @@ export async function openAdminModal({
       }
       for (const a of audEntries) {
         const card = document.createElement('div');
-        card.className = 'card-item tabular-nums';
+        card.className = 'card-item tabular-nums admin-audit-row';
         card.textContent = `${formatTime(a.created_at)} · ${a.action} ${a.details || ''}`;
         stack.appendChild(card);
       }
 
       if (logsData.lines && logsData.lines.length > 0) {
         const logTitle = document.createElement('b');
+        logTitle.className = 'admin-section-title';
         logTitle.textContent = 'Серверные логи (последние)';
         stack.appendChild(logTitle);
         for (const line of logsData.lines.slice(0, 5)) {
           const card = document.createElement('div');
-          card.className = 'card-item';
-          card.style.fontSize = '0.76rem';
+          card.className = 'card-item admin-log-line';
           card.textContent = line;
           stack.appendChild(card);
         }

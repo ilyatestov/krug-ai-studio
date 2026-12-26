@@ -14,6 +14,7 @@
   --muted: #526075;
   --border: #dde5f0;
   --danger: #dc2626;
+  --danger-btn: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
   --ok: #16a34a;
   --warn: #b45309;
@@ -41,6 +42,7 @@
   --muted: #a3b2c6;
   --border: rgba(148, 163, 184, 0.16);
   --danger: #f87171;
+  --danger-btn: #dc2626;
   --danger-soft: rgba(248, 113, 113, 0.14);
   --ok: #4ade80;
   --warn: #d97706;
@@ -272,13 +274,12 @@ button.secondary:hover:not(:disabled) {
 }
 
 button.danger {
-  background: var(--danger);
+  background: var(--danger-btn, #dc2626);
   color: #fff;
 }
 
 button.danger:hover:not(:disabled) {
-  opacity: 0.92;
-  background: var(--danger);
+  background: #b91c1c;
 }
 
 button.sm {
@@ -316,8 +317,10 @@ button.icon-btn {
 
 #helpBtn,
 #themeBtn,
-#logoutBtn {
+#logoutBtn,
+#adminBtn {
   color: var(--text);
+  min-height: 32px;
 }
 
 .kbd-hint {
@@ -614,14 +617,14 @@ body:has(#auth:not([style*="display: none"])) {
 
 .password-toggle {
   position: absolute;
-  right: 0.35rem;
+  right: 0.3rem;
   background: transparent;
   color: var(--muted);
   border: none;
   border-radius: 6px;
-  padding: 0.32rem;
-  min-width: 30px;
-  min-height: 30px;
+  padding: 0.35rem;
+  min-width: 34px;
+  min-height: 34px;
 }
 
 .password-toggle:hover {
@@ -2462,7 +2465,8 @@ body.compact-feed .chat-item .avatar {
 .format-btns button {
   padding: 0.2rem 0.52rem;
   font-size: 0.76rem;
-  min-height: 30px;
+  min-width: 32px;
+  min-height: 32px;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
@@ -2682,12 +2686,14 @@ body.compact-feed .chat-item .avatar {
   transition: width 0.18s ease;
 }
 
-#modalCard:has(.tasks-kanban) {
-  width: min(880px, 100%);
+#modalCard:has(.tasks-kanban),
+#modalCard:has(.tasks-view) {
+  width: min(860px, 100%);
 }
 
 #modalCard:has(.wiki-modal-view),
-#modalCard:has(.shared-media-view) {
+#modalCard:has(.shared-media-view),
+#modalCard:has(.admin-modal-view) {
   width: min(760px, 100%);
 }
 
@@ -3862,34 +3868,98 @@ button.wiki-page-card:hover:not(:disabled) {
   gap: 0.35rem;
 }
 
+.admin-modal-view {
+  gap: 0.65rem;
+}
+
+#savedChatBtn {
+  min-height: 32px;
+}
+
+.admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.admin-kpi-cell {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.admin-kpi-val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.admin-kpi-label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-metrics-row {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.admin-tools-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.admin-section-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 0.35rem;
+}
+
 .admin-user-row,
 .admin-session-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.45rem;
+  gap: 0.65rem;
 }
 
 .admin-user-label,
 .admin-session-info {
   font-size: 0.84rem;
   min-width: 0;
-  word-break: break-word;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .admin-user-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.38rem;
+  flex-shrink: 0;
 }
 
 .admin-role-select {
+  width: 132px;
   min-height: 32px;
   padding: 0.2rem 0.45rem;
-  font-size: 0.82rem;
-  border-radius: 6px;
+  font-size: 0.8rem;
+  border-radius: 7px;
 }
 
 .admin-rbac-matrix {
@@ -3901,6 +3971,42 @@ button.wiki-page-card:hover:not(:disabled) {
 
 .admin-rbac-line {
   color: var(--muted);
+}
+
+.admin-webhook-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.admin-webhook-url {
+  font-size: 0.8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.admin-webhook-form {
+  display: grid;
+  grid-template-columns: 140px 150px minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.admin-audit-row {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.admin-log-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--muted);
+  word-break: break-all;
 }
 
 .tasks-view {
@@ -3960,11 +4066,10 @@ button.wiki-page-card:hover:not(:disabled) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.45rem;
+  gap: 0.5rem;
 }
 
 .tasks-filters,
-.tasks-view-switch,
 .tasks-toolbar-right {
   display: flex;
   flex-wrap: wrap;
@@ -3972,9 +4077,35 @@ button.wiki-page-card:hover:not(:disabled) {
   gap: 0.35rem;
 }
 
+.tasks-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.tasks-view-switch .tasks-view-btn {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 7px;
+  min-height: 28px;
+  padding: 0.22rem 0.62rem;
+}
+
+.tasks-view-switch .tasks-view-btn.active {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
 .tasks-search-input {
-  width: clamp(135px, 24vw, 185px);
-  height: 30px;
+  width: clamp(140px, 20vw, 195px);
+  height: 32px;
   padding: 0.2rem 0.55rem;
   font-size: 0.8rem;
   border-radius: 8px;
@@ -3984,14 +4115,15 @@ button.wiki-page-card:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  min-height: 32px;
 }
 
 .task-inline-assignee {
   width: auto;
-  max-width: 136px;
-  height: 26px;
-  padding: 0.1rem 0.42rem;
-  font-size: 0.74rem;
+  max-width: 146px;
+  height: 30px;
+  padding: 0.14rem 0.45rem;
+  font-size: 0.76rem;
   border-radius: 7px;
   background: var(--surface-2);
   color: var(--text);
@@ -3999,8 +4131,7 @@ button.wiki-page-card:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
-.tasks-filter-btn.active,
-.tasks-view-btn.active {
+.tasks-filter-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
@@ -4008,7 +4139,7 @@ button.wiki-page-card:hover:not(:disabled) {
 
 .tasks-kanban {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0.7rem;
   max-height: 52vh;
   overflow-y: auto;
@@ -4058,17 +4189,17 @@ button.wiki-page-card:hover:not(:disabled) {
 .kanban-col-cards {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.48rem;
 }
 
 .kanban-card {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0.58rem 0.62rem;
+  padding: 0.62rem 0.65rem;
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
+  gap: 0.48rem;
   box-shadow: var(--shadow-sm);
 }
 
@@ -4094,19 +4225,32 @@ button.wiki-page-card:hover:not(:disabled) {
 
 .kanban-card-foot {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+}
+
+.kanban-card-foot .task-inline-assignee {
+  width: 100%;
+  max-width: none;
+}
+
+.kanban-foot-bottom {
+  display: flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.72rem;
+  gap: 0.4rem;
+  min-height: 28px;
 }
 
 .kanban-pill {
+  align-self: flex-start;
   background: var(--accent-soft);
   color: var(--accent);
   border-radius: 999px;
-  padding: 0.08rem 0.45rem;
+  padding: 0.14rem 0.5rem;
   font-weight: 600;
-  max-width: 140px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4114,6 +4258,7 @@ button.wiki-page-card:hover:not(:disabled) {
 
 .kanban-due {
   color: var(--muted);
+  font-size: 0.74rem;
 }
 
 .kanban-due.is-overdue {
@@ -4133,8 +4278,8 @@ button.wiki-page-card:hover:not(:disabled) {
 .tasks-list {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  max-height: 40vh;
+  gap: 0.42rem;
+  max-height: 44vh;
   overflow-y: auto;
 }
 
@@ -4142,7 +4287,7 @@ button.wiki-page-card:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.55rem;
 }
 
 .task-check-label {
@@ -4180,8 +4325,12 @@ button.wiki-page-card:hover:not(:disabled) {
 }
 
 .task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
   font-size: 0.76rem;
-  margin-top: 0.15rem;
+  margin-top: 0.2rem;
 }
 
 .tasks-empty-hint {
@@ -4563,9 +4712,35 @@ button.wiki-page-card:hover:not(:disabled) {
   .msg-thread-btn,
   .thread-reply-del,
   .task-del-btn,
-  .admin-role-select {
+  .admin-role-select,
+  .password-toggle {
     min-width: 44px;
     min-height: 44px;
+  }
+  .admin-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-user-row,
+  .admin-session-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .admin-user-label,
+  .admin-session-info {
+    white-space: normal;
+    word-break: break-word;
+    width: 100%;
+  }
+  .admin-user-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .admin-role-select {
+    flex: 1 1 130px;
+    width: auto;
+  }
+  .admin-webhook-form {
+    grid-template-columns: 1fr;
   }
   #workspaceSelect {
     min-height: 44px;
@@ -4785,6 +4960,7 @@ button.wiki-page-card:hover:not(:disabled) {
   align-items: center;
   gap: 0.42rem;
   padding: 0.48rem 0.52rem;
+  min-height: 34px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(148, 163, 184, 0.18);
@@ -5038,8 +5214,8 @@ button.wiki-page-card:hover:not(:disabled) {
   border-color: transparent;
   background: transparent;
   color: var(--muted);
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 32px;
+  min-height: 32px;
 }
 
 #chatInfoRail button.info-rail-close:hover {

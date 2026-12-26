@@ -357,13 +357,18 @@ export async function openChatTasksModal({
               badge.textContent = task.assignee_name;
               foot.appendChild(badge);
             }
-            if (task.due_date) {
-              foot.appendChild(formatDueBadge(task.due_date, task.is_done, todayIso));
-            }
-            if (canDeleteTask(task)) {
-              const spacer = document.createElement('span');
-              spacer.className = 'kanban-spacer';
-              foot.append(spacer, buildDeleteButton(task));
+            const hasDue = Boolean(task.due_date);
+            const hasDel = canDeleteTask(task);
+            if (hasDue || hasDel) {
+              const bottomRow = document.createElement('div');
+              bottomRow.className = 'kanban-foot-bottom';
+              if (hasDue) bottomRow.appendChild(formatDueBadge(task.due_date, task.is_done, todayIso));
+              if (hasDel) {
+                const spacer = document.createElement('span');
+                spacer.className = 'kanban-spacer';
+                bottomRow.append(spacer, buildDeleteButton(task));
+              }
+              foot.appendChild(bottomRow);
             }
             if (foot.children.length > 0) card.appendChild(foot);
             stack.appendChild(card);
@@ -428,14 +433,22 @@ export async function openChatTasksModal({
         titleEl.textContent = task.title;
         textWrap.appendChild(titleEl);
 
-        const subParts = [];
-        if (task.assignee_name) subParts.push(`Исп.: ${task.assignee_name}`);
-        if (task.due_date) subParts.push(`Срок: ${task.due_date}`);
-        if (task.is_done && task.completed_by_name) subParts.push(`Закрыл(а): ${task.completed_by_name}`);
-        if (subParts.length > 0) {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const hasMeta = Boolean(task.assignee_name || task.due_date || (task.is_done && task.completed_by_name));
+        if (hasMeta) {
           const metaEl = document.createElement('div');
           metaEl.className = 'muted-text tabular-nums task-meta';
-          metaEl.textContent = subParts.join(' · ');
+          const parts = [];
+          if (task.assignee_name) parts.push(`Исп.: ${task.assignee_name}`);
+          if (task.is_done && task.completed_by_name) parts.push(`Закрыл(а): ${task.completed_by_name}`);
+          if (parts.length > 0) {
+            const txt = document.createElement('span');
+            txt.textContent = parts.join(' · ');
+            metaEl.appendChild(txt);
+          }
+          if (task.due_date) {
+            metaEl.appendChild(formatDueBadge(task.due_date, task.is_done, todayIso));
+          }
           textWrap.appendChild(metaEl);
         }
 

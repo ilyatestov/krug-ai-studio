@@ -2029,5 +2029,54 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.match(css, /@media\s*\(min-width:\s*1360px\)/);
   });
 
-});
+  it('31. Stage 2 Admin modal KPI/layout, Tasks unified due badge & Kanban footer, dark danger contrast', async () => {
+    const adminSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'admin-modals.js'), 'utf8');
+    assert.ok(adminSrc.includes('admin-modal-view'));
+    assert.ok(adminSrc.includes('admin-kpi-grid'));
+    assert.ok(adminSrc.includes('admin-tools-grid'));
+    assert.ok(adminSrc.includes('admin-webhook-form'));
+    assert.ok(adminSrc.includes("setButtonIcon(del, 'trash'"));
+    assert.ok(adminSrc.trimEnd().split('\n').length <= 580, 'admin-modals.js must stay within <= 580 line limit');
 
+    const taskSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'task-modals.js'), 'utf8');
+    assert.ok(taskSrc.includes('kanban-foot-bottom'));
+    assert.ok(taskSrc.trimEnd().split('\n').length <= 580, 'task-modals.js must stay within <= 580 line limit');
+
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openChatTasksModal } = await import('../frontend/modals/task-modals.js');
+      const modalBody = makeNode('div');
+      await openChatTasksModal({
+        chatId: 10,
+        state: {
+          currentUser: { id: 1, role: 'admin' },
+          currentChatInfo: { members: [{ user_id: 1, username: 'alice', display_name: 'Алиса' }], my_role: 'owner' },
+        },
+        api: async () => ({
+          tasks: [{ id: 1, title: 'Просроченная', is_done: 0, assignee_id: 1, assignee_name: 'Алиса', due_date: '2020-01-05', created_by: 1 }],
+        }),
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(modalBody),
+        showToast: () => {},
+      });
+      const meta = modalBody.querySelector('.task-meta');
+      const dueInList = meta?.querySelector('.kanban-due');
+      assert.ok(dueInList, 'Task list view must render formatted .kanban-due badge');
+      assert.equal(dueInList?.textContent, '05.01.2020');
+      assert.ok(dueInList?.classList.contains('is-overdue'), 'Overdue task in list view must have .is-overdue');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('--danger-btn: #dc2626;'));
+    assert.ok(css.includes('#modalCard:has(.admin-modal-view)'));
+    assert.ok(css.includes('.kanban-foot-bottom'));
+    assert.ok(css.includes('.tasks-view-switch .tasks-view-btn.active'));
+    const openBraces = (css.match(/\{/g) || []).length;
+    const closeBraces = (css.match(/\}/g) || []).length;
+    assert.equal(openBraces, closeBraces, 'styles.css braces must stay balanced');
+  });
+
+});

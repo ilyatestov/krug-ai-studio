@@ -298,4 +298,31 @@
 - Android/APK не тестировались; скриншоты сняты в Chromium на мок-ответах API из-за локального rate-limit `429` на массовом сидировании.
 - Проверки выполнены в workspace (`226/226` тестов, `compile_applet`, `lint_applet`) и требуют независимого ревью GPT после GitHub Sync Push.
 
+---
 
+## 14. Этап 2 — доводка Admin, Tasks/Kanban, контраста тёмной темы и desktop hit-areas (`2026-12-26 UTC`, `READY_FOR_REVIEW`)
+
+- **Контекст**: сверено с `ilyatestov/krug/main` `GPT_HANDOFF.md` = `ab30521c` (`§0P` и `§0Q`: `480b446e` принят в принципе к точечному переносу; PR #111 merged as `cb887d3e`; Draft PR #112 по Issue #110 Wiki ACL в работе).
+- **Изменённые файлы кода**: `frontend/modals/admin-modals.js` (`441` строка), `frontend/modals/task-modals.js` (`525` строк), `frontend/styles.css`, `tests/ux_ui_audit_fixes.test.ts` (тест #31). Не затрагивались: `src/**`, SQL, миграции, ACL, API-контракты, `frontend/sw.js` (`krug-shell-v54`), `android/**`, `ilyatestov/krug`.
+- **Что улучшено по реальным скриншотам**:
+  1. **Панель администратора (`admin-modals.js`, `styles.css`)**:
+     - Модалка расширена через `#modalCard:has(.admin-modal-view)` (`min(760px, 100%)`), добавлена 5-колоночная KPI-сетка (`.admin-kpi-grid`: Пользователи, Онлайн, Чаты, Сообщения, Файлы; 2 колонки на `<= 720px`) и читаемая строка кэша/RAM/рендера (`.admin-metrics-row`).
+     - Строки `.admin-user-row` и `.admin-session-row` выровнены в одну строку на desktop (`flex-nowrap`, ellipsis, компактный `.admin-role-select` `132px`; на mobile — аккуратный вертикальный блок).
+     - Убраны inline-стили у вебхуков и логов (`.admin-tools-grid`, `.admin-webhook-row`, `.admin-webhook-form` на 4 колонки, `.admin-log-line` monospace); кнопка удаления вебхука переведена с `✕` на иконку `trash` (`setButtonIcon`).
+  2. **Задачи и Канбан (`task-modals.js`, `styles.css`)**:
+     - В представлении «Список» подключён общий `formatDueBadge(due_date, is_done, todayIso)`: формат `DD.MM.YYYY` и подсветка просрочки `.is-overdue` теперь едины со списком и Канбаном.
+     - Подвал карточки Канбана разделён на `.kanban-card-foot` (селект/бейдж исполнителя на всю ширину) и `.kanban-foot-bottom` (`дата` слева, `корзина` всегда справа) — иконка удаления больше не переносится влево на новую строку.
+     - Переключатель `Список | Канбан` (`.tasks-view-switch`) оформлен единым сегментированным контролом; модалка задач использует ширину `min(860px, 100%)` в обоих режимах (без скачков ширины и лишнего переноса тулбара).
+  3. **Контраст и desktop hit-areas (`styles.css`)**:
+     - В `:root` и `[data-theme="dark"]` добавлен `--danger-btn: #dc2626` (hover `#b91c1c`) для `button.danger` — устранён низкий контраст белого текста на пастельном `#f87171` в тёмной теме.
+     - Подняты минимальные размеры: `.password-toggle` (`34×34px`, `44×44px` на `<= 720px`), `#adminBtn`, `#savedChatBtn` (desktop `32px`, mobile `44px`), `.format-btns button` (`32×32px`), `#railWorkspaceBtn` (`34px`), `#chatInfoRail button.info-rail-close` (`32×32px`). Правило `@media (max-width: 400px) { #formatToolbar { flex-wrap: wrap; overflow-x: visible; } }` сохранено.
+     - По скриншотам экрана входа (`1440×900` light/dark, `390×844` dark) серьёзных дефектов не выявлено — переработка Auth не требовалась.
+- **Верификация**:
+  - `npm test`: **`228/228` pass** (`62` suites, `0` fail; `tests/ux_ui_audit_fixes.test.ts` **`31/31` pass**).
+  - `compile_applet`: `Build succeeded - the applet is compiled`.
+  - `lint_applet`: `tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs` — pass (`50` JS-файлов).
+  - Headless Chromium (`playwright-cli`, скриншоты «до/после» в `.playwright-cli/`, мок-API из-за локального `429`): Auth (`1440×900` light/dark, `390×844` dark), Tasks List & Kanban (`1440×900`), Admin (`1440×900` light/dark верх+низ, `390×844` dark).
+- **Остаётся вне этого этапа**:
+  - На mobile `390×844` 5-я KPI-ячейка (`Файлы`) занимает левую половину 3-й строки (без переполнения, чисто косметический момент).
+  - `frontend/sw.js` намеренно не обновлялся (`krug-shell-v54`).
+  - Android/APK не тестировались.

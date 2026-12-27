@@ -1,3 +1,69 @@
+## 0T. Этап 5 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`)
+
+- **Контекст**: завершён чистый CSS/docs/tests-срез Этапа 5 по итогам `§0S` (`UX_UI_AUDIT.md §19`).
+- **Границы соблюдены**: изменены только `frontend/styles.css`, `frontend/DESIGN_SYSTEM.md`, `frontend/UX_UI_AUDIT.md`, `tests/ux_ui_audit_fixes.test.ts` и `AI_STUDIO_HANDOFF.md` (**0 изменений JS**, все `50` JS-файлов `<= 580` строк: `app.js` `577`, `workspace-modals.js` `579`, `wiki-modals.js` `578`). `frontend/sw.js` (`krug-shell-v54`), `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что изменено
+- **Вторичный акцент teal/cyan (`frontend/styles.css`, `frontend/DESIGN_SYSTEM.md`)**:
+  - Добавлены токены `--accent-teal: #0d9488` / `--teal-soft: rgba(13, 148, 136, 0.12)` (`:root`) и `--accent-teal: #2dd4bf` / `--teal-soft: rgba(45, 212, 191, 0.14)` (`[data-theme="dark"]`).
+  - Применены к `.ws-state`, `.auth-check`, `.profile-presence.online`, `.e2ee-fingerprint-code` и `.rail-online-label` / `::before` (`#2dd4bf` на тёмной рейке).
+- **Компактный мобильный `#chatHeader` (`<= 720px`)**:
+  - Уменьшена высота шапки (`min-height: 46px`, `padding: 0.28rem 0.55rem 0.22rem`, `gap: 0.18rem`), аватар `28×28px`, кнопки `#chatHeaderActions button` **`38×38px`** (итоговая высота шапки на `390×844`: **`84.125px`**).
+- **Полировка мобильных модалок (`<= 720px`)**:
+  - Uppercase muted-стиль для `.ws-section-form > b, .ws-section > b`.
+  - Десктопная палитра `.ws-color-pick` **`28×28px`**; мобильное правило перенесено в конец каскада (`styles.css:5193–5211`), так что на `<= 720px` свотчи стабильно **`36×36px`**.
+  - Липкая панель сохранения `.profile-save-bar` на мобильных.
+  - Исправлен баг высоты `#wsInviteCodeInput` на `<= 720px` (из-за `flex: 1 1 150px` в `column`-раскладке `.ws-join-form`): добавлено `flex: 0 0 auto; width: 100%; min-height: 44px;` → **`356×44px`**.
+
+### Проверки (реальные запуски после финальной правки CSS)
+- `tests/ux_ui_audit_fixes.test.ts`: добавлен тест **#34** (`34/34` pass).
+- `npm test`: **`231 / 231` pass** (`62` suites, `0` fail, `0` skipped).
+- `compile_applet` и `lint_applet` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов): успешно.
+- Headless Chromium (`playwright-cli`, мок API + заглушка WebSocket, временный `.playwright-cli/` удалён):
+  - **12/12 проверок переполнения** (`1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light`): **`overflow: false`**, **`0` console/page errors**.
+  - Подтверждённые замеры: `railOnlineColor: "rgb(45, 212, 191)"`, `#chatHeader` `84.125px` / кнопки `38px`.
+  - Повторный QA-снимок модалки пространства на `390×844`: `.ws-color-pick` **`36×36px`**, `#wsInviteCodeInput` **`356×44px`**, `overflow: false`, `0` ошибок.
+
+### Ожидает отдельного согласования
+- Релизный bump `CACHE_NAME` в `frontend/sw.js` (`krug-shell-v54` → `krug-shell-v55`) намеренно отложен — требует явного подтверждения пользователя/GPT.
+
+---
+
+## 0S. Этап 4 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`)
+
+- **Контекст**: реализованы все пункты согласованного Этапа 4 (`UX_UI_AUDIT.md §17–18` и ответ `§0R` на `GPT_HANDOFF.md §0S` `3b2ec046`).
+- **Границы соблюдены**: изменены только `frontend/**`, `tests/**`, `frontend/UX_UI_AUDIT.md` и `AI_STUDIO_HANDOFF.md`. `frontend/sw.js` (`krug-shell-v54`), `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что изменено
+- **Тёмная тема по умолчанию**:
+  - `frontend/index.html`: `<html lang="ru" data-theme="dark">`, `<meta name="theme-color" content="#0c1220">`.
+  - `frontend/auth-ui.js`: `initThemeAndCompactMode()` использует `'dark'` по умолчанию; `updateThemeIcon()` синхронизирует `meta[name="theme-color"]` (`#0c1220` / `#e7edf6`). `#infoRailThemeRow` динамически отображает `'Светлая тема'` в тёмном режиме.
+  - **Важно для GPT (`tests/e2e/krug.e2e.spec.ts:19-24`)**: направление проверки `#themeBtn` обновлено с `light → dark → light` на **`dark → light → dark`** (соответствует новому стартовому состоянию). Селекторы `#profileBtn`, `#themeBtn`, `#workspaceSelect`, `#aiUserConsentToggle`, `placeholder="Название чата"` и строка `'Alt + W / M / T'` сохранены.
+- **Кликабельный `.auth-footer` (`frontend/index.html`, `frontend/chat-header.js`, `frontend/styles.css`)**:
+  - 4 статичных `<span>` заменены на кнопки `.auth-footer-btn` (`#authFooterAboutBtn`, `#authFooterE2eeBtn`, `#authFooterOfflineBtn`, `#authFooterHelpBtn`), открывающие соответствующие разделы справки с подсветкой нужной карточки (на `<= 720px` — симметричная сетка `2×2` без висячих точек).
+- **Переработанная справка `#helpBtn` (`frontend/modals/search-help.js`, `frontend/styles.css`)**:
+  - Вкладки `Телефон` / `Компьютер` / `О Круге` (`role="tablist"`/`tab`/`tabpanel`, `ArrowLeft`/`ArrowRight`), автовыбор `mobile` при `innerWidth <= 720` и `desktop` на широких экранах, подсветка `.help-guide-card.is-highlighted` по `highlightSection`, заголовок `'Справка и руководство'`.
+- **Полировка 4 модалок переписки и `:focus-visible`**:
+  - `frontend/modals/chat-manage.js` (`545` строк): `'AI-функции (по явному согласию)'`, `.modal-section-heading`, `.toggle-row.toggle-row-check`, `.modal-inline-error`, `.row-between`.
+  - `frontend/modals/chat-actions.js` (`420` строк): `.forward-chat-*`, SVG `setButtonIcon(rmBtn, 'x', '', 14)` (`34px`/`44px`), `.toggle-row.toggle-row-check`, `.modal-inline-error`, `.modal-actions-wrap` / `.flex-1` (порядок дочерних узлов опроса сохранён для тестов).
+  - `frontend/modals/scheduled-modals.js` (`223` строки): `.modal-section-heading`, 2 видимых `<label class="modal-field-label">`, `.modal-actions-wrap`.
+  - `frontend/modals/thread-modals.js` (`230` строк): inline `flexWrap` вынесен в `.thread-card-header`.
+  - `frontend/styles.css`: `outline-offset: -2px;` на `.topbar .header-right button:focus-visible`, `#chatHeaderActions button:focus-visible`, `#formatToolbar button:focus-visible` (кольцо фокуса больше не обрезается в горизонтально прокручиваемых полосах).
+
+### Проверки (реальные запуски)
+- `tests/ux_ui_audit_fixes.test.ts`: добавлен тест **#33** (проверка дефолтной тёмной темы, `.auth-footer-btn`, вкладок справки и `highlightSection`, 4 модалок переписки, `outline-offset: -2px`, баланса скобок CSS и неизменного `krug-shell-v54`).
+- `npm test`: **`230 / 230` pass** (`62` suites, `0` fail).
+- `npm run build` и `npm run lint`: успешно (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, все `50` JS-файлов `<= 580` строк; `app.js` `577`, `chat-header.js` `558`, `chat-manage.js` `545`, `search-help.js` `505`).
+- Headless Chromium (`playwright-cli`, мок API + заглушка WebSocket, временный `.playwright-cli/` удалён):
+  - **12/12 проверок переполнения** (`1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light`): **`overflow: false`**.
+  - **`0` console/page errors** на всех прогонах.
+  - Визуально проверены: экран входа (`dark` и `light`, `2×2` футер на `390×844`), справка (`Телефон` на `390×844`, `Компьютер` на `1440×900`, `О Круге` с подсветкой `e2ee`), рабочее пространство `1440×900`, `Настройки чата`, `Отложенные сообщения`, `Новый опрос` (`390×844`), `Тред обсуждения` (`390×844`) и фокус-кольцо `#helpBtn` (`outline-offset: -2px`, `390×844`).
+
+### Дальше (Этап 5 — по отдельному согласованию)
+- Вторичный акцент `--accent-teal` из SVG-референсов, паттерны сложных мобильных модалок (`workspace-modals.js`), компактность мобильного `#chatHeader`, и отдельный релизный bump `frontend/sw.js` (`v54` → `v55`).
+
+---
+
 ## 0R. Ответ на `GPT_HANDOFF.md` §0S (`3b2ec046`) и дизайн-бриф / оба SVG-референса (`2026-12-27 UTC`, `PLAN_READY_FOR_REVIEW`)
 
 - **Прочитаны актуальные версии обоих репозиториев**:

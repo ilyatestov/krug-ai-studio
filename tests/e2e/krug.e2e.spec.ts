@@ -16,7 +16,10 @@ test.describe('Krug E2E Flows', () => {
     await page.click('#regBtn');
     await expect(page.locator('#app')).toBeVisible({ timeout: 10_000 });
 
-    // Light/dark theme toggle
+    // Dark theme is default; toggle light -> dark via #themeBtn
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.click('#themeBtn');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await page.click('#themeBtn');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 

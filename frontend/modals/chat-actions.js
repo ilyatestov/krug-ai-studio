@@ -1,4 +1,5 @@
 import { formatBytes } from '../format.js';
+import { setButtonIcon } from '../icons.js';
 import { createAvatarElement } from './avatars.js';
 
 export function openForwardMessageModal({
@@ -42,32 +43,23 @@ export function openForwardMessageModal({
         const avPath = item.direct_peer?.avatar_path || c.avatar_path || null;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'secondary';
-        btn.style.justifyContent = 'space-between';
-        btn.style.gap = '0.5rem';
+        btn.className = 'secondary forward-chat-btn';
         const left = document.createElement('span');
-        left.className = 'row';
-        left.style.minWidth = '0';
-        left.style.flex = '1';
+        left.className = 'row forward-chat-main';
         left.append(createAvatarElement(c.title || `#${c.id}`, c.id, true, avPath, fetchAvatarUrl));
         const label = document.createElement('span');
+        label.className = 'forward-chat-title';
         label.textContent = c.title || `Чат #${c.id}`;
-        label.style.minWidth = '0';
-        label.style.overflow = 'hidden';
-        label.style.textOverflow = 'ellipsis';
-        label.style.whiteSpace = 'nowrap';
         left.appendChild(label);
         btn.appendChild(left);
         if (isSavedTarget(item)) {
           const hint = document.createElement('span');
-          hint.className = 'muted-text';
-          hint.style.flexShrink = '0';
+          hint.className = 'muted-text forward-chat-hint';
           hint.textContent = 'Заметки';
           btn.appendChild(hint);
         } else if (c.kind === 'channel') {
           const hint = document.createElement('span');
-          hint.className = 'muted-text';
-          hint.style.flexShrink = '0';
+          hint.className = 'muted-text forward-chat-hint';
           hint.textContent = 'Канал';
           btn.appendChild(hint);
         }
@@ -240,8 +232,8 @@ export function openCreatePollModal({
       });
       const rmBtn = document.createElement('button');
       rmBtn.type = 'button';
-      rmBtn.className = 'secondary sm poll-modal-opt-rm';
-      rmBtn.textContent = '✕';
+      rmBtn.className = 'secondary sm icon-btn poll-modal-opt-rm';
+      setButtonIcon(rmBtn, 'x', '', 14);
       rmBtn.setAttribute('aria-label', 'Удалить вариант');
       rmBtn.addEventListener('click', () => {
         if (optionInputs.length <= 2) return;
@@ -273,17 +265,18 @@ export function openCreatePollModal({
     });
 
     const multiLbl = document.createElement('label');
-    multiLbl.className = 'row';
-    multiLbl.style.margin = '0.2rem 0';
+    multiLbl.className = 'toggle-row toggle-row-check';
     const multiChk = document.createElement('input');
     multiChk.type = 'checkbox';
-    multiChk.style.width = 'auto';
-    multiLbl.append(multiChk, document.createTextNode('Разрешить выбор нескольких вариантов'));
+    multiChk.className = 'toggle-checkbox';
+    const multiText = document.createElement('span');
+    multiText.className = 'toggle-label-text';
+    multiText.textContent = 'Разрешить выбор нескольких вариантов';
+    multiLbl.append(multiChk, multiText);
 
     const errBox = document.createElement('div');
+    errBox.className = 'modal-inline-error';
     errBox.setAttribute('role', 'alert');
-    errBox.style.color = 'var(--danger)';
-    errBox.style.fontSize = '0.84rem';
 
     const createBtn = document.createElement('button');
     createBtn.type = 'button';
@@ -388,10 +381,10 @@ export function openAttachmentCaptionModal({
     capInp.value = initialCaption;
 
     const btns = document.createElement('div');
-    btns.className = 'row';
+    btns.className = 'row modal-actions-wrap';
     const sendBtn = document.createElement('button');
     sendBtn.type = 'button';
-    sendBtn.style.flex = '1';
+    sendBtn.className = 'flex-1';
     sendBtn.textContent = 'Отправить';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';

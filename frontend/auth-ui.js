@@ -35,11 +35,14 @@ export function createAuthController({
     setButtonIcon(dom.themeBtn, isDark ? 'sun' : 'moon', '', 16);
     dom.themeBtn.title = isDark ? 'Переключить на светлую тему' : 'Переключить на темную тему';
     dom.themeBtn.setAttribute('aria-pressed', String(isDark));
+    const themeMeta = document.querySelector?.('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0c1220' : '#e7edf6');
     onSyncTheme(isDark ? 'dark' : 'light');
   }
 
   function initThemeAndCompactMode() {
-    const savedTheme = localStorage.getItem('krug_theme') || 'light';
+    const stored = localStorage.getItem('krug_theme');
+    const savedTheme = stored === 'light' || stored === 'dark' ? stored : 'dark';
     document.documentElement.setAttribute('data-theme', savedTheme);
     document.documentElement.setAttribute('data-text-scale', getTextScalePreference(localStorage));
     document.body.classList.toggle('compact-feed', getCompactModePreference(localStorage));

@@ -56,7 +56,6 @@ export async function openThreadModal({
 
       const header = document.createElement('div');
       header.className = 'thread-card-header';
-      header.style.flexWrap = 'wrap';
 
       const senderLabel = msg.sender_username || `Пользователь #${msg.sender_id}`;
       const avBtn = document.createElement('button');

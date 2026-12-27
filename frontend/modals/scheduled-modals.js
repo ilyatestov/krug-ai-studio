@@ -51,8 +51,14 @@ export async function openScheduledMessagesModal({
     const stack = document.createElement('div');
     stack.className = 'stack';
 
-    const formTitle = document.createElement('b');
+    const formTitle = document.createElement('div');
+    formTitle.className = 'modal-section-heading';
     formTitle.textContent = 'Запланировать отправку';
+
+    const textLbl = document.createElement('label');
+    textLbl.className = 'modal-field-label';
+    textLbl.htmlFor = 'scheduledBodyInput';
+    textLbl.textContent = 'Текст сообщения';
 
     const textArea = document.createElement('textarea');
     textArea.id = 'scheduledBodyInput';
@@ -63,6 +69,11 @@ export async function openScheduledMessagesModal({
 
     const presetsRow = document.createElement('div');
     presetsRow.className = 'schedule-presets';
+
+    const dtLbl = document.createElement('label');
+    dtLbl.className = 'modal-field-label';
+    dtLbl.htmlFor = 'scheduledDateTimeInput';
+    dtLbl.textContent = 'Дата и время отправки';
 
     const dtInput = document.createElement('input');
     dtInput.id = 'scheduledDateTimeInput';
@@ -130,8 +141,8 @@ export async function openScheduledMessagesModal({
       }
     });
 
-    const listTitle = document.createElement('b');
-    listTitle.style.marginTop = '0.45rem';
+    const listTitle = document.createElement('div');
+    listTitle.className = 'modal-section-heading';
     listTitle.textContent = `Очередь (${items.length})`;
 
     const listWrap = document.createElement('div');
@@ -156,9 +167,7 @@ export async function openScheduledMessagesModal({
         txt.textContent = item.body;
 
         const actionsRow = document.createElement('div');
-        actionsRow.className = 'row';
-        actionsRow.style.flexWrap = 'wrap';
-        actionsRow.style.gap = '6px';
+        actionsRow.className = 'row modal-actions-wrap';
 
         const sendNowBtn = document.createElement('button');
         sendNowBtn.type = 'button';
@@ -208,7 +217,7 @@ export async function openScheduledMessagesModal({
       }
     }
 
-    stack.append(formTitle, textArea, presetsRow, dtInput, submitBtn, listTitle, listWrap);
+    stack.append(formTitle, textLbl, textArea, presetsRow, dtLbl, dtInput, submitBtn, listTitle, listWrap);
     body.appendChild(stack);
   });
 }

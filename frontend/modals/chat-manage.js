@@ -56,23 +56,25 @@ export function openNewChatModal({
         membersBox.appendChild(mLbl);
         for (const u of dirUsers.slice(0, 12)) {
           const lbl = document.createElement('label');
-          lbl.className = 'row';
-          lbl.style.margin = '0.15rem 0';
+          lbl.className = 'toggle-row toggle-row-check';
           const chk = document.createElement('input');
           chk.type = 'checkbox';
-          chk.style.width = 'auto';
+          chk.className = 'toggle-checkbox';
           chk.addEventListener('change', () => {
             if (chk.checked) pickedIds.add(u.id);
             else pickedIds.delete(u.id);
           });
-          lbl.append(chk, document.createTextNode(u.display_name || u.username));
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'toggle-label-text';
+          nameSpan.textContent = u.display_name || u.username;
+          lbl.append(chk, nameSpan);
           membersBox.appendChild(lbl);
         }
       }
 
       const errP = document.createElement('div');
-      errP.style.color = 'var(--danger)';
-      errP.style.fontSize = '0.85rem';
+      errP.className = 'modal-inline-error';
+      errP.setAttribute('role', 'alert');
       const createBtn = document.createElement('button');
       createBtn.type = 'button';
       createBtn.textContent = 'Создать';
@@ -141,10 +143,7 @@ export async function openMembersModal({
       stack.className = 'stack';
       for (const m of members) {
         const card = document.createElement('div');
-        card.className = 'card-item row';
-        card.style.justifyContent = 'space-between';
-        card.style.flexWrap = 'wrap';
-        card.style.gap = '6px';
+        card.className = 'card-item row row-between';
 
         const left = document.createElement('button');
         left.type = 'button';
@@ -418,7 +417,8 @@ export function openChatSettingsModal({
 
       const renderInviteSection = () => {
         inviteCard.innerHTML = '';
-        const invTitle = document.createElement('b');
+        const invTitle = document.createElement('div');
+        invTitle.className = 'modal-section-heading';
         invTitle.textContent = 'Пригласительная ссылка';
         inviteCard.appendChild(invTitle);
 
@@ -528,7 +528,7 @@ export function openChatSettingsModal({
     const aiBtn = document.createElement('button');
     aiBtn.type = 'button';
     aiBtn.className = 'secondary sm';
-    aiBtn.textContent = 'AI-функции (opt-in)';
+    aiBtn.textContent = 'AI-функции (по явному согласию)';
     aiBtn.addEventListener('click', () => {
       closeModal();
       void openAiToolsModal({

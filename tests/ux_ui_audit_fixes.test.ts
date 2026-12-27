@@ -2266,4 +2266,121 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.equal(openBraces, closeBraces, 'styles.css braces must stay balanced');
   });
 
+  it('Stage 4: dark theme default, clickable auth footer, tabbed help modal, polished chat modals, and unclipped focus rings', async () => {
+    const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+    assert.ok(html.includes('<html lang="ru" data-theme="dark">'));
+    assert.ok(html.includes('<meta name="theme-color" content="#0c1220">'));
+    for (const id of ['authFooterAboutBtn', 'authFooterE2eeBtn', 'authFooterOfflineBtn', 'authFooterHelpBtn']) {
+      assert.ok(html.includes(`id="${id}"`), `Missing clickable auth footer button #${id}`);
+    }
+    assert.equal((html.match(/class="auth-footer-btn"/g) || []).length, 4);
+
+    const authUiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'auth-ui.js'), 'utf8');
+    assert.ok(authUiSrc.includes("stored === 'light' || stored === 'dark' ? stored : 'dark'"));
+    assert.ok(authUiSrc.includes("meta[name=\"theme-color\"]"));
+
+    const chatHeaderSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'chat-header.js'), 'utf8');
+    for (const key of ['about', 'e2ee', 'offline']) {
+      assert.ok(chatHeaderSrc.includes(`highlightSection: '${key}'`), `Footer wiring must highlight ${key}`);
+    }
+
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { window?: unknown }).window = { innerWidth: 390 };
+    try {
+      const { openHelpModal } = await import('../frontend/modals/search-help.js');
+
+      const mobBody = makeNode('div');
+      let helpTitle = '';
+      openHelpModal({
+        openModal: (t: string, render: (b: FakeNode) => void) => {
+          helpTitle = t;
+          render(mobBody);
+        },
+      });
+      assert.ok(helpTitle.includes('Справка'));
+      const mobTabs = mobBody.querySelectorAll('.help-tab-btn');
+      assert.deepEqual(mobTabs.map((b) => b.textContent), ['Телефон', 'Компьютер', 'О Круге']);
+      const mobPanel = mobBody.querySelector('.help-tab-panel')!;
+      assert.equal(mobPanel.dataset.helpTab, 'mobile', 'Compact viewport must default to Phone tab');
+      assert.ok(
+        mobPanel.querySelectorAll('.help-card-title').some((el) => el.textContent.includes('Нижняя панель разделов')),
+        'Mobile tab must include bottom navigation guide card'
+      );
+
+      mobTabs[1].click();
+      assert.equal(mobPanel.dataset.helpTab, 'desktop');
+      assert.ok(
+        mobPanel.querySelectorAll('.kbd-hint').some((el) => el.textContent.includes('Alt + W / M / T')),
+        'Desktop tab must preserve shortcut hint'
+      );
+
+      const featBody = makeNode('div');
+      openHelpModal({
+        initialTab: 'features',
+        highlightSection: 'e2ee',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(featBody),
+      });
+      const featPanel = featBody.querySelector('.help-tab-panel')!;
+      assert.equal(featPanel.dataset.helpTab, 'features');
+      const highlighted = featPanel.querySelectorAll('.help-guide-card').filter((c) => c.classList.contains('is-highlighted'));
+      assert.equal(highlighted.length, 1);
+      assert.equal(highlighted[0].dataset.helpSection, 'e2ee');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+
+    const chatManageSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'chat-manage.js'), 'utf8');
+    assert.ok(chatManageSrc.includes("aiBtn.textContent = 'AI-функции (по явному согласию)';"));
+    assert.ok(chatManageSrc.includes('toggle-row toggle-row-check'));
+    assert.ok(chatManageSrc.includes('modal-inline-error'));
+    assert.ok(!chatManageSrc.includes("document.createElement('b')"));
+
+    const chatActionsSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'chat-actions.js'), 'utf8');
+    assert.ok(chatActionsSrc.includes("setButtonIcon(rmBtn, 'x'"));
+    assert.ok(chatActionsSrc.includes('forward-chat-btn'));
+    assert.ok(chatActionsSrc.includes('toggle-row toggle-row-check'));
+    assert.ok(!chatActionsSrc.includes("rmBtn.textContent = '✕'"));
+
+    const scheduledSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'scheduled-modals.js'), 'utf8');
+    assert.ok(scheduledSrc.includes('modal-section-heading'));
+    assert.equal((scheduledSrc.match(/modal-field-label/g) || []).length, 2);
+    assert.ok(!scheduledSrc.includes("document.createElement('b')"));
+
+    const threadSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'thread-modals.js'), 'utf8');
+    assert.ok(!threadSrc.includes("header.style.flexWrap = 'wrap'"));
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('.auth-footer-btn'));
+    assert.ok(css.includes('.help-guide-card.is-highlighted'));
+    assert.ok(css.includes('outline-offset: -2px;'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.ok(swSrc.includes('krug-shell-v54'), 'sw.js cache version must remain untouched in Stage 4');
+  });
+
+  it('Stage 5: teal/cyan status tokens, compact mobile chat header, workspace modal polish, sticky save bar, and untouched SW', () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('--accent-teal: #0d9488;'));
+    assert.ok(css.includes('--accent-teal: #2dd4bf;'));
+    assert.ok(css.includes('--teal-soft: rgba(45, 212, 191, 0.14);'));
+    assert.ok(css.includes('.ws-section-form > b,'));
+    assert.ok(css.includes('color: var(--accent-teal);'));
+    assert.ok(css.includes('background: color-mix(in srgb, var(--teal-soft) 55%, var(--panel));'));
+    assert.ok(css.includes('min-height: 38px;\n    min-width: 38px;'));
+    assert.ok(css.includes('width: 36px;\n    height: 36px;'));
+    assert.ok(css.includes('.profile-save-bar {\n    position: sticky;'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const designDoc = fs.readFileSync(path.join(FRONTEND_DIR, 'DESIGN_SYSTEM.md'), 'utf8');
+    assert.ok(designDoc.includes('--accent-teal'));
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.ok(swSrc.includes('krug-shell-v54'), 'sw.js cache version must stay untouched until explicit release bump');
+  });
+
 });

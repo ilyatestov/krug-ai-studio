@@ -278,50 +278,176 @@ export function openQuickSwitcherModal({
   });
 }
 
-export function openHelpModal({ openModal }) {
-  openModal('Справка и горячие клавиши', (body) => {
-    const stack = document.createElement('div');
-    stack.className = 'stack';
+export function openHelpModal({ openModal, initialTab, highlightSection } = {}) {
+  openModal('Справка и руководство', (body) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'stack help-modal-view';
 
-    const shortcuts = [
-      ['Отправить сообщение', 'Enter'],
-      ['Перенос строки в сообщении', 'Shift + Enter'],
-      ['Жирный / курсив / код в поле ввода', 'Ctrl / Cmd + B / I / E'],
-      ['Быстрый переход по чатам', 'Ctrl / Cmd + K'],
-      ['Следующий непрочитанный чат', 'Ctrl / Cmd + Shift + K'],
-      ['Фильтр «Непрочитанные»', 'Ctrl / Cmd + Shift + U'],
-      ['Предыдущий / следующий чат', 'Alt + ↑ / ↓'],
-      ['Перейти к чату №1–9', 'Alt + 1…9'],
-      ['Рабочие пространства / материалы / задачи', 'Alt + W / M / T'],
-      ['Поиск по текущему чату', '/'],
-      ['Открыть эту справку', '?'],
-      ['Закрыть окно / поиск', 'Esc'],
-      ['Отправить картинку из буфера', 'Ctrl / Cmd + V'],
-      ['Отправить файл перетаскиванием', 'Drag & Drop в чат'],
+    const tabs = [
+      { id: 'mobile', label: 'Телефон' },
+      { id: 'desktop', label: 'Компьютер' },
+      { id: 'features', label: 'О Круге' },
     ];
+    const isCompactViewport =
+      typeof window !== 'undefined' && Number(window.innerWidth || 0) > 0 && window.innerWidth <= 720;
+    const validTabIds = new Set(tabs.map((t) => t.id));
+    let activeTab = validTabIds.has(initialTab) ? initialTab : isCompactViewport ? 'mobile' : 'desktop';
 
-    for (const [desc, keys] of shortcuts) {
-      const row = document.createElement('div');
-      row.className = 'shortcut-row';
-      const left = document.createElement('span');
-      left.textContent = desc;
-      const right = document.createElement('span');
-      right.className = 'kbd-hint';
-      right.textContent = keys;
-      row.append(left, right);
-      stack.appendChild(row);
-    }
+    const tabBar = document.createElement('div');
+    tabBar.className = 'help-tabs tasks-view-switch';
+    tabBar.setAttribute('role', 'tablist');
+    tabBar.setAttribute('aria-label', 'Разделы справки');
 
-    const mdTitle = document.createElement('b');
-    mdTitle.style.marginTop = '0.4rem';
-    mdTitle.textContent = 'Возможности мессенджера';
-    const mdInfo = document.createElement('div');
-    mdInfo.className = 'card-item';
-    mdInfo.textContent =
-      'Поддерживаются **жирный**, *курсив*, `код`, блоки ```код```, списки (- пункт), предпросмотр ссылок https://..., упоминания (@имя), опросы, голосовые сообщения, закрепление чатов наверху и просмотр профиля собеседника по клику на аватар или имя.';
+    const panel = document.createElement('div');
+    panel.className = 'stack help-tab-panel';
+    panel.setAttribute('role', 'tabpanel');
 
-    stack.append(mdTitle, mdInfo);
-    body.appendChild(stack);
+    const mkSection = (title) => {
+      const h = document.createElement('div');
+      h.className = 'modal-section-heading';
+      h.textContent = title;
+      return h;
+    };
+
+    const mkCard = (title, text, sectionKey) => {
+      const card = document.createElement('div');
+      card.className = 'card-item help-guide-card';
+      if (sectionKey) card.dataset.helpSection = sectionKey;
+      if (highlightSection && sectionKey === highlightSection) card.classList.add('is-highlighted');
+      const strong = document.createElement('div');
+      strong.className = 'help-card-title';
+      strong.textContent = title;
+      const desc = document.createElement('div');
+      desc.className = 'help-card-desc';
+      desc.textContent = text;
+      card.append(strong, desc);
+      return card;
+    };
+
+    const renderMobile = () => {
+      panel.append(
+        mkSection('Навигация на телефоне'),
+        mkCard('Нижняя панель разделов', 'Быстрый переход между чатами, задачами, базой знаний (Wiki) и профилем — всё под большим пальцем.'),
+        mkCard('Возврат к списку чатов', 'Внутри переписки нажмите «← Чаты» в левом верхнем углу. В шапке чата панель иконок прокручивается по горизонтали.'),
+        mkSection('Сообщения и действия'),
+        mkCard('Вложения, голос и опросы', 'Внизу под полем ввода доступны прикрепление файлов, эмодзи, опросы и запись голосовых сообщений. Панель форматирования расположена прямо над вводом.'),
+        mkCard('Реакции, ответы и треды', 'Нажмите на сообщение, чтобы увидеть действия: ответить, переслать, открыть тред обсуждения, отредактировать или поставить реакцию.'),
+        mkSection('Офлайн и приложение'),
+        mkCard('Установка на главный экран (PWA)', 'В меню браузера выберите «На экран Домой» или нажмите «Установить» в верхней панели — Круг откроется как отдельное приложение.'),
+        mkCard('Работа без сети', 'Написанные без интернета сообщения ставятся в очередь и отправляются автоматически, когда связь вернётся.')
+      );
+    };
+
+    const renderDesktop = () => {
+      const groups = [
+        ['Сообщения и ввод', [
+          ['Отправить сообщение', 'Enter'],
+          ['Перенос строки', 'Shift + Enter'],
+          ['Жирный / курсив / код', 'Ctrl / Cmd + B / I / E'],
+          ['Картинка из буфера', 'Ctrl / Cmd + V'],
+          ['Файл перетаскиванием', 'Drag & Drop в чат'],
+        ]],
+        ['Навигация и чаты', [
+          ['Быстрый переход по чатам', 'Ctrl / Cmd + K'],
+          ['Следующий непрочитанный', 'Ctrl / Cmd + Shift + K'],
+          ['Фильтр «Непрочитанные»', 'Ctrl / Cmd + Shift + U'],
+          ['Предыдущий / следующий чат', 'Alt + ↑ / ↓'],
+          ['Перейти к чату №1–9', 'Alt + 1…9'],
+        ]],
+        ['Окна и инструменты', [
+          ['Рабочие пространства / материалы / задачи', 'Alt + W / M / T'],
+          ['Поиск по текущему чату', '/'],
+          ['Открыть эту справку', '?'],
+          ['Закрыть окно / поиск', 'Esc'],
+        ]],
+      ];
+      for (const [heading, rows] of groups) {
+        panel.appendChild(mkSection(heading));
+        const list = document.createElement('div');
+        list.className = 'help-shortcut-list';
+        for (const [desc, keys] of rows) {
+          const row = document.createElement('div');
+          row.className = 'shortcut-row';
+          const left = document.createElement('span');
+          left.textContent = desc;
+          const right = document.createElement('span');
+          right.className = 'kbd-hint';
+          right.textContent = keys;
+          row.append(left, right);
+          list.appendChild(row);
+        }
+        panel.appendChild(list);
+      }
+    };
+
+    const renderFeatures = () => {
+      panel.append(
+        mkSection('О платформе'),
+        mkCard(
+          'Круг — командный мессенджер',
+          'Личные и групповые чаты, каналы, рабочие пространства, база знаний (Wiki), задачи и Канбан, общие файлы, аудио- и видеозвонки.',
+          'about'
+        ),
+        mkCard(
+          'Сквозное шифрование (E2EE)',
+          'При включённом E2EE в настройках чата сообщения шифруются на устройстве. Резервная фраза из 12 слов позволяет восстановить доступ на новом устройстве.',
+          'e2ee'
+        ),
+        mkCard(
+          'Офлайн-режим и PWA',
+          'Оболочка приложения и недавние материалы кэшируются локально. При обрыве связи черновики и новые сообщения сохраняются и уходят после восстановления сети.',
+          'offline'
+        ),
+        mkSection('Форматирование текста'),
+        mkCard(
+          'Markdown и команды в чате',
+          'Поддерживаются **жирный**, *курсив*, `код`, блоки ```код```, списки (- пункт), предпросмотр ссылок, @упоминания, опросы, треды и отложенные сообщения.',
+          'markdown'
+        )
+      );
+    };
+
+    const tabButtons = [];
+    const renderActive = (focusTabBtn = false) => {
+      panel.innerHTML = '';
+      panel.dataset.helpTab = activeTab;
+      tabButtons.forEach((btn, idx) => {
+        const isSel = tabs[idx].id === activeTab;
+        btn.classList.toggle('active', isSel);
+        btn.setAttribute('aria-selected', String(isSel));
+        btn.tabIndex = isSel ? 0 : -1;
+        if (isSel && focusTabBtn) btn.focus();
+      });
+      if (activeTab === 'mobile') renderMobile();
+      else if (activeTab === 'features') renderFeatures();
+      else renderDesktop();
+    };
+
+    tabs.forEach((tab, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tasks-view-btn help-tab-btn';
+      btn.setAttribute('role', 'tab');
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        activeTab = tab.id;
+        renderActive(false);
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          activeTab = tabs[(idx + dir + tabs.length) % tabs.length].id;
+          renderActive(true);
+        }
+      });
+      tabButtons.push(btn);
+      tabBar.appendChild(btn);
+    });
+
+    renderActive(false);
+    wrap.append(tabBar, panel);
+    body.appendChild(wrap);
   });
 }
 

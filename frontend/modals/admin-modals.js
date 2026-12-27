@@ -143,8 +143,8 @@ export async function openAdminModal({
         })
       );
 
-      const usersTitle = document.createElement('b');
-      usersTitle.className = 'admin-section-title';
+      const usersTitle = document.createElement('div');
+      usersTitle.className = 'modal-section-heading admin-section-title';
       usersTitle.textContent = `Пользователи (${(usersData.items || []).length})`;
       stack.append(kpiGrid, cacheCard, toolsRow, usersTitle);
 
@@ -240,9 +240,9 @@ export async function openAdminModal({
       }
 
       const activeSessions = Array.isArray(sessionsData?.sessions) ? sessionsData.sessions : [];
-      const sessTitle = document.createElement('b');
+      const sessTitle = document.createElement('div');
       sessTitle.id = 'adminSessionsTitle';
-      sessTitle.className = 'admin-section-title';
+      sessTitle.className = 'modal-section-heading admin-section-title';
       sessTitle.textContent = `Активные сессии (${activeSessions.length})`;
       stack.appendChild(sessTitle);
       if (activeSessions.length === 0) {
@@ -283,8 +283,8 @@ export async function openAdminModal({
 
       const rbacRoles = Array.isArray(rbacData?.roles) ? rbacData.roles : [];
       if (rbacRoles.length > 0) {
-        const rbacTitle = document.createElement('b');
-        rbacTitle.className = 'admin-section-title';
+        const rbacTitle = document.createElement('div');
+        rbacTitle.className = 'modal-section-heading admin-section-title';
         rbacTitle.textContent = 'Матрица ролей (RBAC)';
         stack.appendChild(rbacTitle);
         const rbacCard = document.createElement('div');
@@ -299,8 +299,8 @@ export async function openAdminModal({
       }
 
       const hooksList = hooksData.webhooks || [];
-      const hookTitle = document.createElement('b');
-      hookTitle.className = 'admin-section-title';
+      const hookTitle = document.createElement('div');
+      hookTitle.className = 'modal-section-heading admin-section-title';
       hookTitle.textContent = `Вебхуки (${hooksList.length})`;
       stack.appendChild(hookTitle);
       if (hooksList.length === 0) {
@@ -403,8 +403,8 @@ export async function openAdminModal({
       hookForm.append(hookCh, hookEv, hookUrl, hookAddBtn);
       stack.appendChild(hookForm);
 
-      const audTitle = document.createElement('b');
-      audTitle.className = 'admin-section-title';
+      const audTitle = document.createElement('div');
+      audTitle.className = 'modal-section-heading admin-section-title';
       audTitle.textContent = 'Последние события аудита';
       stack.appendChild(audTitle);
       const audEntries = (auditData.entries || []).slice(0, 6);
@@ -422,8 +422,8 @@ export async function openAdminModal({
       }
 
       if (logsData.lines && logsData.lines.length > 0) {
-        const logTitle = document.createElement('b');
-        logTitle.className = 'admin-section-title';
+        const logTitle = document.createElement('div');
+        logTitle.className = 'modal-section-heading admin-section-title';
         logTitle.textContent = 'Серверные логи (последние)';
         stack.appendChild(logTitle);
         for (const line of logsData.lines.slice(0, 5)) {

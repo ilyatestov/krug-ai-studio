@@ -138,8 +138,7 @@ export async function openWorkspaceWikiModal({
       searchInput.type = 'search';
       searchInput.placeholder = 'Поиск по страницам Wiki…';
       searchInput.value = searchQuery;
-      searchInput.style.flex = '1 1 180px';
-      searchInput.style.minWidth = '0';
+      searchInput.className = 'wiki-search-input';
       searchInput.setAttribute('aria-label', 'Поиск по Wiki');
 
       const runSearch = async () => {
@@ -244,8 +243,7 @@ export async function openWorkspaceWikiModal({
       root.innerHTML = '';
 
       const bar = document.createElement('div');
-      bar.className = 'row';
-      bar.style.flexWrap = 'wrap';
+      bar.className = 'row wiki-view-bar';
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
       backBtn.className = 'secondary sm';
@@ -322,8 +320,7 @@ export async function openWorkspaceWikiModal({
 
       if ((page.linked_chats || []).length > 0) {
         const linksRow = document.createElement('div');
-        linksRow.className = 'row';
-        linksRow.style.flexWrap = 'wrap';
+        linksRow.className = 'row wiki-linked-chats';
         for (const ch of page.linked_chats) {
           const chip = document.createElement('button');
           chip.type = 'button';
@@ -374,16 +371,13 @@ export async function openWorkspaceWikiModal({
         }
         for (const r of revs) {
           const row = document.createElement('div');
-          row.className = 'card-item row';
-          row.style.justifyContent = 'space-between';
-          row.style.flexWrap = 'wrap';
-          row.style.gap = '6px';
+          row.className = 'card-item row wiki-rev-row';
           const info = document.createElement('div');
-          const head = document.createElement('b');
+          const head = document.createElement('div');
+          head.className = 'wiki-rev-title';
           head.textContent = `v${r.version} · ${r.title}`;
           const meta = document.createElement('div');
-          meta.className = 'muted-text tabular-nums';
-          meta.style.fontSize = '0.76rem';
+          meta.className = 'muted-text tabular-nums wiki-rev-meta';
           meta.textContent = `${r.editor_name || ''} · ${formatTime(r.created_at)}`;
           info.append(head, meta);
           row.appendChild(info);
@@ -433,9 +427,9 @@ export async function openWorkspaceWikiModal({
       root.innerHTML = '';
       const makeLabel = (text, htmlFor) => {
         const lbl = document.createElement('label');
+        lbl.className = 'modal-field-label wiki-editor-label';
         lbl.textContent = text;
         if (htmlFor) lbl.htmlFor = htmlFor;
-        lbl.style.margin = '0.2rem 0 0';
         return lbl;
       };
 
@@ -476,9 +470,7 @@ export async function openWorkspaceWikiModal({
       contentInput.setAttribute('aria-label', 'Содержимое страницы Wiki');
 
       const contentCounter = document.createElement('div');
-      contentCounter.className = 'muted-text tabular-nums';
-      contentCounter.style.fontSize = '0.74rem';
-      contentCounter.style.textAlign = 'right';
+      contentCounter.className = 'muted-text tabular-nums wiki-char-counter';
       const syncCounter = () => {
         contentCounter.textContent = `${contentInput.value.length} / 50000`;
       };

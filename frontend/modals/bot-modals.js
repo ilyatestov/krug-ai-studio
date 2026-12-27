@@ -44,17 +44,14 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
         }
         for (const d of items) {
           const row = document.createElement('div');
-          row.className = 'card-item row';
-          row.style.justifyContent = 'space-between';
-          row.style.gap = '8px';
+          row.className = 'card-item row webhook-delivery-row';
           const info = document.createElement('div');
-          info.style.flex = '1';
+          info.className = 'webhook-delivery-info';
           const title = document.createElement('div');
           const badge = d.ok ? 'OK' : `Ошибка${d.status_code ? ` ${d.status_code}` : ''}`;
           title.textContent = `[${badge}] ${d.event} · #${d.webhook_id}${d.retried_from ? ` (повтор #${d.retried_from})` : ''}`;
           const meta = document.createElement('div');
-          meta.style.fontSize = '0.78rem';
-          meta.style.opacity = '0.75';
+          meta.className = 'webhook-delivery-meta tabular-nums';
           meta.textContent = `${formatTime(d.created_at)}${d.webhook_url ? ` · ${d.webhook_url}` : ''}${d.error ? ` · ${d.error}` : ''}`;
           info.append(title, meta);
           row.appendChild(info);

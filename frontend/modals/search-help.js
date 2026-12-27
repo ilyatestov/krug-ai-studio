@@ -27,9 +27,7 @@ export function openQuickSwitcherModal({
     statusLine.setAttribute('aria-live', 'polite');
 
     const listEl = document.createElement('div');
-    listEl.className = 'stack';
-    listEl.style.maxHeight = '52dvh';
-    listEl.style.overflowY = 'auto';
+    listEl.className = 'stack quick-jump-list';
 
     let activeIdx = 0;
     let actionButtons = [];
@@ -68,8 +66,7 @@ export function openQuickSwitcherModal({
 
         const avPath = item.direct_peer?.avatar_path || c.avatar_path || null;
         const left = document.createElement('span');
-        left.className = 'row';
-        left.style.minWidth = '0';
+        left.className = 'row quick-jump-main';
         left.append(createAvatarElement(c.title || `#${c.id}`, c.id, true, avPath, fetchAvatarUrl));
         const name = document.createElement('span');
         name.className = 'search-result-title';
@@ -177,8 +174,7 @@ export function openQuickSwitcherModal({
 
           const label = u.display_name || u.username;
           const left = document.createElement('span');
-          left.className = 'row';
-          left.style.minWidth = '0';
+          left.className = 'row quick-jump-main';
           left.append(createAvatarElement(label, u.id, true, u.avatar_path || null, fetchAvatarUrl));
           const name = document.createElement('span');
           name.className = 'search-result-title';

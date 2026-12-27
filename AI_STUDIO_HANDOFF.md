@@ -1,3 +1,54 @@
+## 0V. Этап 7 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`, `sw.js` → `krug-shell-v55`)
+
+- **Контекст**: по явному запросу пользователя выполнен релизный bump `frontend/sw.js` (`krug-shell-v54` → **`krug-shell-v55`**) и следующий срез UX/UI-унификации (`UX_UI_AUDIT.md §21`).
+- **Границы соблюдены**: изменены только `frontend/sw.js`, `frontend/styles.css`, `frontend/calls-ui.js`, `frontend/modals/admin-modals.js`, `frontend/modals/e2ee-modals.js`, `frontend/modals/search-help.js`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md` и `AI_STUDIO_HANDOFF.md`. `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что изменено
+- **Service Worker**: `frontend/sw.js` (`248` строк) — `CACHE_NAME` поднят с `krug-shell-v54` до **`krug-shell-v55`** (подхватит все UI-улучшения этапов 1–7).
+- **Единые заголовки и стили (`frontend/styles.css`)**:
+  - `frontend/modals/admin-modals.js` (`441` строка): все `6` заголовков секций переведены с `<b>` на `<div class="modal-section-heading admin-section-title">`.
+  - `frontend/modals/e2ee-modals.js` (`261` строка): заголовок `'Отпечаток безопасности чата'` переведён на `.modal-section-heading`.
+  - `frontend/calls-ui.js` (`225` строк): заголовки звонков переведены на `.incoming-call-title` / `.call-header-title`; активный бейдж `'В звонке'` получил `.call-status-badge.is-live` (бирюзовый акцент `--teal-soft` / `--accent-teal`).
+  - `frontend/modals/search-help.js` (`501` строка): `maxHeight`, `overflowY` и `minWidth` вынесены в `.quick-jump-list` и `.quick-jump-main`.
+
+### Проверки (реальные запуски)
+- `tests/ux_ui_audit_fixes.test.ts`: обновлены проверки `krug-shell-v55` и добавлен тест **#36** (`36/36` pass).
+- `npm test`: **`233 / 233` pass** (`62` suites, `0` fail, `0` skipped).
+- `compile_applet` и `lint_applet` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- Headless Chromium (`playwright-cli`, мок API + заглушка WebSocket, временный `.playwright-cli/` удалён):
+  - `swIsV55: true`, **12/12 проверок переполнения** → **`overflowCount: 0`**, **`errors: []`**.
+  - Визуально проверены `Панель администратора` (`6` заголовков `uppercase`, `12.16px`, `ov: false`), `Сквозное шифрование (E2EE)`, `Активный звонок` (бирюзовый бейдж `'В звонке'`) и `Поиск и быстрый переход` (`quickJump: { list: true, main: 2 }`).
+
+---
+
+## 0U. Этап 6 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`)
+
+- **Контекст**: выполнен следующий срез UX/UI-полировки (`UX_UI_AUDIT.md §20`): нативный `color-scheme`, вынос статических inline-стилей и мобильная вёрстка AI / Webhooks / Wiki.
+- **Границы соблюдены**: изменены только `frontend/styles.css`, `frontend/modals/ai-modals.js`, `frontend/modals/bot-modals.js`, `frontend/modals/wiki-modals.js`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md` и `AI_STUDIO_HANDOFF.md`. `frontend/sw.js` (`krug-shell-v54`), `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что изменено
+- **Нативный `color-scheme` (`frontend/styles.css`)**:
+  - `color-scheme: light;` в `:root` и `color-scheme: dark;` в `[data-theme="dark"]` (корректные тёмные скроллбары, `<select>`, `datetime-local` и иконки очистки поиска).
+- **Вынос inline-стилей и унификация заголовков**:
+  - `frontend/modals/ai-modals.js` (`345` строк): убраны `8` `.style.*`, `4` голых `<b>` переведены на `.modal-section-heading`.
+  - `frontend/modals/bot-modals.js` (`322` строки): убраны `5` `.style.*` из журнала доставок вебхуков (`.webhook-delivery-*`).
+  - `frontend/modals/wiki-modals.js` (`570` строк, `-9`): убраны все статические `.style.*` (оставлен только динамический `card.style.marginLeft`), заголовки ревизий переведены на `.wiki-rev-title`, подписи редактора — на `.modal-field-label.wiki-editor-label`.
+- **Мобильная вёрстка AI и Wiki (`<= 720px`)**:
+  - Полноширинные поля поиска/ID в `.ai-inline-row` (`329px`) и `.wiki-toolbar` (`356px`) с ровным рядом кнопок (`flex: 1 1 auto;`) — устранены обрезка placeholder и висячие переносы кнопок.
+
+### Проверки (реальные запуски после финальной правки CSS)
+- `tests/ux_ui_audit_fixes.test.ts`: добавлен тест **#35** (`35/35` pass).
+- `npm test`: **`232 / 232` pass** (`62` suites, `0` fail, `0` skipped).
+- `compile_applet` и `lint_applet` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк: `workspace-modals.js` `579`, `app.js` `577`, `wiki-modals.js` `570`).
+- Headless Chromium (`playwright-cli`, мок API + заглушка WebSocket, временный `.playwright-cli/` удалён):
+  - `darkScheme: "dark"`, `lightScheme: "light"`, **12/12 проверок переполнения** → **`overflowCount: 0`**, **`errors: []`**.
+  - Визуально проверены `AI-функции`, `Журнал доставок вебхуков`, `Wiki` (список + редактор) и повторные снимки `s6_ai_fixed_390.png` (`aiInputWidth: 329`) / `s6_wiki_fixed_390.png` (`wikiInputWidth: 356`).
+
+### Ожидает отдельного согласования
+- Релизный bump `CACHE_NAME` в `frontend/sw.js` (`krug-shell-v54` → `krug-shell-v55`) по-прежнему отложен — напишите явно, если нужно поднять версию кэша.
+
+---
+
 ## 0T. Этап 5 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`)
 
 - **Контекст**: завершён чистый CSS/docs/tests-срез Этапа 5 по итогам `§0S` (`UX_UI_AUDIT.md §19`).

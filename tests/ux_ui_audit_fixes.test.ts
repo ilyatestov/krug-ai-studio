@@ -1894,7 +1894,7 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
 
     const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
-    assert.match(swSrc, /'krug-shell-v54'/);
+    assert.match(swSrc, /'krug-shell-v55'/);
     const uiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'ui.js'), 'utf8');
     assert.ok(uiSrc.includes('export function isAccessDeniedError'));
     assert.ok(uiSrc.includes('export function buildAccessNoticeCard'));
@@ -2360,7 +2360,7 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
 
     const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
-    assert.ok(swSrc.includes('krug-shell-v54'), 'sw.js cache version must remain untouched in Stage 4');
+    assert.ok(swSrc.includes('krug-shell-v55'), 'sw.js cache version bumped to v55 in Stage 7');
   });
 
   it('Stage 5: teal/cyan status tokens, compact mobile chat header, workspace modal polish, sticky save bar, and untouched SW', () => {
@@ -2380,7 +2380,77 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.ok(designDoc.includes('--accent-teal'));
 
     const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
-    assert.ok(swSrc.includes('krug-shell-v54'), 'sw.js cache version must stay untouched until explicit release bump');
+    assert.ok(swSrc.includes('krug-shell-v55'), 'sw.js cache version bumped to v55 in Stage 7');
+  });
+
+  it('Stage 6: native color-scheme tokens and extracted inline styles in AI, Bot, and Wiki modals', () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('color-scheme: light;'));
+    assert.ok(css.includes('color-scheme: dark;'));
+    assert.ok(css.includes('.ai-inline-row'));
+    assert.ok(css.includes('.ai-output-pre'));
+    assert.ok(css.includes('.webhook-delivery-row'));
+    assert.ok(css.includes('.webhook-delivery-meta'));
+    assert.ok(css.includes('.wiki-search-input'));
+    assert.ok(css.includes('.wiki-rev-row'));
+    assert.ok(css.includes('.wiki-editor-label'));
+    assert.ok(css.includes('.wiki-char-counter'));
+    assert.ok(css.includes('.wiki-toolbar .wiki-search-input'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const aiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'ai-modals.js'), 'utf8');
+    assert.ok(!aiSrc.includes('.style.'), 'ai-modals.js should use CSS classes instead of inline styles');
+    assert.equal((aiSrc.match(/modal-section-heading/g) || []).length, 4);
+    assert.ok(aiSrc.trimEnd().split('\n').length <= 580);
+
+    const botSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'bot-modals.js'), 'utf8');
+    assert.ok(!botSrc.includes('.style.'), 'bot-modals.js should use CSS classes instead of inline styles');
+    assert.ok(botSrc.includes('webhook-delivery-row'));
+    assert.ok(botSrc.trimEnd().split('\n').length <= 580);
+
+    const wikiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'wiki-modals.js'), 'utf8');
+    assert.equal((wikiSrc.match(/\.style\./g) || []).length, 1, 'wiki-modals.js should only keep dynamic depth marginLeft');
+    assert.ok(wikiSrc.includes('wiki-search-input'));
+    assert.ok(wikiSrc.includes('wiki-editor-label'));
+    assert.ok(wikiSrc.includes('wiki-char-counter'));
+    assert.ok(!wikiSrc.includes("document.createElement('b')"));
+    assert.ok(wikiSrc.trimEnd().split('\n').length <= 580);
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.ok(swSrc.includes('krug-shell-v55'), 'sw.js cache version bumped to v55 in Stage 7');
+  });
+
+  it('Stage 7: sw.js v55 bump, unified Admin/E2EE/Calls headings, teal live call badge, and Quick Jump CSS extraction', () => {
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+
+    const adminSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'admin-modals.js'), 'utf8');
+    assert.ok(!adminSrc.includes("document.createElement('b')"));
+    assert.equal((adminSrc.match(/modal-section-heading admin-section-title/g) || []).length, 6);
+    assert.ok(adminSrc.trimEnd().split('\n').length <= 580);
+
+    const e2eeSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'e2ee-modals.js'), 'utf8');
+    assert.ok(!e2eeSrc.includes("document.createElement('b')"));
+    assert.ok(e2eeSrc.trimEnd().split('\n').length <= 580);
+
+    const callsUiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'calls-ui.js'), 'utf8');
+    assert.ok(!callsUiSrc.includes("document.createElement('b')"));
+    assert.ok(callsUiSrc.includes('incoming-call-title'));
+    assert.ok(callsUiSrc.includes('call-header-title'));
+    assert.ok(callsUiSrc.includes('call-status-badge is-live'));
+
+    const searchSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'search-help.js'), 'utf8');
+    assert.ok(searchSrc.includes('quick-jump-list'));
+    assert.ok(searchSrc.includes('quick-jump-main'));
+    assert.ok(!searchSrc.includes("listEl.style.maxHeight"));
+    assert.ok(!searchSrc.includes("left.style.minWidth"));
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('.call-status-badge.is-live'));
+    assert.ok(css.includes('.quick-jump-list'));
+    assert.ok(css.includes('.quick-jump-main'));
+    assert.ok(css.includes('.incoming-call-title'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
   });
 
 });

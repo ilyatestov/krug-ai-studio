@@ -103,7 +103,8 @@ export async function openE2eeModal({
     if (info.safety_fingerprint) {
       const fpCard = document.createElement('div');
       fpCard.className = 'card-item stack';
-      const fpTitle = document.createElement('b');
+      const fpTitle = document.createElement('div');
+      fpTitle.className = 'modal-section-heading';
       fpTitle.textContent = 'Отпечаток безопасности чата';
       const fpCode = document.createElement('div');
       fpCode.className = 'tabular-nums e2ee-fingerprint-code';

@@ -461,3 +461,49 @@
   - Повторный снимок `s5_workspace_modal_fixed_390.png` после правки каскада: `.ws-color-pick` **`36×36px`**, `#wsInviteCodeInput` **`356×44px`**, `overflow: false`, `0` ошибок.
 - **Оставлено на отдельное согласование**: релизный bump `CACHE_NAME` в `frontend/sw.js` (`krug-shell-v54` → `krug-shell-v55`) для обновления оффлайн-кэша PWA.
 
+---
+
+## 20. Этап 6 — Нативный `color-scheme`, вынос inline-стилей и мобильная вёрстка AI / Webhooks / Wiki (`2026-12-27`, `frontend/sw.js` не изменён)
+
+- **Выполнены улучшения Этапа 6** (`frontend/sw.js` сохранён на `krug-shell-v54` до отдельного согласования):
+  1. **Нативный `color-scheme`** (`frontend/styles.css`):
+     - Добавлены `color-scheme: light;` в `:root` и `color-scheme: dark;` в `[data-theme="dark"]` — нативные скроллбары, `<select>`, `datetime-local` и иконки очистки `<input type="search">` теперь автоматически подстраиваются под активную тему.
+  2. **Вынос inline-стилей и унификация заголовков модалок**:
+     - `frontend/modals/ai-modals.js` (`345` строк, `-2`): убраны все `8` `.style.*` (вынесены в `.ai-inline-row`, `.ai-flex-input`, `.ai-flex-input--sm`, `.ai-output-pre`), все `4` голых `<b>` переведены на `.modal-section-heading`.
+     - `frontend/modals/bot-modals.js` (`322` строки, `-4`): убраны все `5` `.style.*` из `openWebhookDeliveriesModal` (вынесены в `.webhook-delivery-row`, `.webhook-delivery-info`, `.webhook-delivery-meta`).
+     - `frontend/modals/wiki-modals.js` (`570` строк, `-9` — запас до лимита `580` увеличен): вынесены все статические `.style.*` в `.wiki-search-input`, `.wiki-view-bar`, `.wiki-linked-chats`, `.wiki-rev-row`, `.wiki-rev-title`, `.wiki-rev-meta`, `.wiki-editor-label`, `.wiki-char-counter`; сохранён только динамический `card.style.marginLeft` для глубины вложенности дерева. Заголовки ревизий переведены с `<b>` на `.wiki-rev-title`.
+  3. **Мобильная вёрстка AI и Wiki (`<= 720px`)** (поймано визуальной QA):
+     - В `s6_ai_390.png` поле `"ID сообщения (для треда)"` и в `s6_wiki_list_390.png` поле `"Поиск по страницам Wiki…"` сжимались соседними кнопками. Добавлено правило `@media (max-width: 720px)` (`flex: 1 1 100%; width: 100%;` для инпутов и `flex: 1 1 auto;` для кнопок в `.ai-inline-row` и `.wiki-toolbar`) → поля на всю ширину (`329px` и `356px`), кнопки выстроились ровной симметричной строкой без висячих переносов.
+- **Тесты и сборка**:
+  - Добавлен регрессионный тест **#35** в `tests/ux_ui_audit_fixes.test.ts`.
+  - `npm test`: **`232 / 232` pass** (`62` suites, `0` fail, `0` skipped).
+  - `npm run build` и `npm run lint` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- **Визуальная QA-проверка (headless Chromium, `playwright-cli`, временный `.playwright-cli/` удалён)**:
+  - `colorScheme`: `"dark"` в тёмной теме и `"light"` в светлой.
+  - Матрица переполнения (**12 проверок**): `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → **`overflowCount: 0`**, **`errors: []`**.
+  - Повторные снимки `s6_ai_fixed_390.png` (`aiInputWidth: 329px`) и `s6_wiki_fixed_390.png` (`wikiInputWidth: 356px`) подтвердили чистые строки без обрезки placeholder и ровный ряд кнопок.
+- **Оставлено на отдельное согласование**: релизный bump `CACHE_NAME` в `frontend/sw.js` (`krug-shell-v54` → `krug-shell-v55`).
+
+---
+
+## 21. Этап 7 — Релизный bump `sw.js` (`krug-shell-v55`) и финальная унификация Admin / E2EE / Calls / Quick Jump (`2026-12-27`)
+
+- **Выполнено по явному подтверждению пользователя («Подними её до v55 и так же продолжи»)**:
+  1. **Service Worker (`frontend/sw.js`)**:
+     - `CACHE_NAME` обновлён с `krug-shell-v54` до **`krug-shell-v55`** (`248` строк) — PWA-клиенты получат все правки этапов 1–7 (тёмная тема по умолчанию, интерактивный подвал входа, переработанная справка, бирюзовый акцент, `color-scheme`, компактная шапка и обновлённые модалки).
+  2. **Унификация заголовков секций и вынос оставшихся inline-стилей**:
+     - `frontend/modals/admin-modals.js` (`441` строка): все `6` заголовков секций (`Пользователи`, `Активные сессии`, `RBAC`, `Вебхуки`, `Аудит`, `Серверные логи`) переведены с `<b>` на `<div class="modal-section-heading admin-section-title">`; в `styles.css` у `.admin-section-title` убраны конфликтующие переопределения шрифта/цвета.
+     - `frontend/modals/e2ee-modals.js` (`261` строка): заголовок `'Отпечаток безопасности чата'` переведён с `<b>` на `.modal-section-heading` вровень с `'Резервная копия ключей'`.
+     - `frontend/calls-ui.js` (`225` строк): заголовки входящего и активного звонка переведены на `.incoming-call-title` / `.call-header-title`; активный статус `'В звонке'` получил класс `.call-status-badge.is-live` с бирюзовыми токенами `--teal-soft` / `--accent-teal`.
+     - `frontend/modals/search-help.js` (`501` строка): `maxHeight`, `overflowY` и `minWidth` вынесены из JS в `.quick-jump-list` и `.quick-jump-main`.
+- **Тесты и сборка**:
+  - В `tests/ux_ui_audit_fixes.test.ts` обновлены проверки версии SW на `krug-shell-v55` и добавлен регрессионный тест **#36**.
+  - `npm test`: **`233 / 233` pass** (`62` suites, `0` fail, `0` skipped).
+  - `npm run build` и `npm run lint` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- **Визуальная QA-проверка (headless Chromium, `playwright-cli`, временный `.playwright-cli/` удалён)**:
+  - `sw.js` отдаёт `const CACHE_NAME = 'krug-shell-v55';` (`swIsV55: true`).
+  - Матрица переполнения (**12 проверок**): `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → **`overflowCount: 0`**, **`errors: []`**.
+  - Визуально проверены `Панель администратора` (`count: 6`, `uppercase`, `12.16px`, `ov: false`), `Сквозное шифрование (E2EE)`, `Активный звонок` (бирюзовый бейдж `'В звонке'`) и `Поиск и быстрый переход` (`quickJump: { list: true, main: 2 }`).
+
+
+

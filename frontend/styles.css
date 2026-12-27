@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #e7edf6;
   --panel: #ffffff;
   --surface-2: #f1f5fb;
@@ -29,6 +30,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0c1220;
   --panel: #11192b;
   --surface-2: #172238;
@@ -4287,9 +4289,6 @@ button.wiki-page-card:hover:not(:disabled) {
 }
 
 .admin-section-title {
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: var(--text);
   margin-top: 0.35rem;
 }
 
@@ -4995,6 +4994,13 @@ button.wiki-page-card:hover:not(:disabled) {
   flex-direction: column;
   min-width: 0;
 }
+.incoming-call-title,
+.call-header-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
 
 .call-status-badge {
   font-size: 0.72rem;
@@ -5004,6 +5010,10 @@ button.wiki-page-card:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
   white-space: nowrap;
+}
+.call-status-badge.is-live {
+  background: var(--teal-soft);
+  color: var(--accent-teal);
 }
 
 .call-grid {
@@ -5882,6 +5892,86 @@ button.wiki-page-card:hover:not(:disabled) {
     align-items: center;
     justify-content: center;
   }
+}
+
+/* Stage 6: extracted modal layout classes (AI, Webhooks, Wiki) */
+.ai-inline-row {
+  flex-wrap: wrap;
+}
+.ai-flex-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.ai-flex-input--sm {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.ai-output-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.webhook-delivery-row {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.webhook-delivery-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.webhook-delivery-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.wiki-search-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.wiki-view-bar,
+.wiki-linked-chats {
+  flex-wrap: wrap;
+}
+.wiki-rev-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wiki-rev-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.wiki-rev-meta {
+  font-size: 0.76rem;
+}
+.wiki-editor-label {
+  margin: 0.2rem 0 0;
+}
+.wiki-char-counter {
+  font-size: 0.74rem;
+  text-align: right;
+}
+@media (max-width: 720px) {
+  .ai-inline-row .ai-flex-input,
+  .ai-inline-row .ai-flex-input--sm,
+  .wiki-toolbar .wiki-search-input {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .ai-inline-row > button,
+  .wiki-toolbar > button {
+    flex: 1 1 auto;
+  }
+}
+
+/* Stage 7: extracted Quick Jump styles */
+.quick-jump-list {
+  max-height: 52dvh;
+  overflow-y: auto;
+}
+.quick-jump-main {
+  min-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

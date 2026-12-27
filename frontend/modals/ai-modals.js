@@ -32,7 +32,8 @@ export async function openAiToolsModal({
       if (status.is_admin) {
         const adminCard = document.createElement('div');
         adminCard.className = 'card-item stack';
-        const adminTitle = document.createElement('b');
+        const adminTitle = document.createElement('div');
+        adminTitle.className = 'modal-section-heading';
         adminTitle.textContent = 'Политика администратора';
         adminCard.appendChild(adminTitle);
 
@@ -107,16 +108,16 @@ export async function openAiToolsModal({
       if (currentChatId) {
         const sumCard = document.createElement('div');
         sumCard.className = 'card-item stack';
-        const sumTitle = document.createElement('b');
+        const sumTitle = document.createElement('div');
+        sumTitle.className = 'modal-section-heading';
         sumTitle.textContent = `Сводка обсуждений${currentChatTitle ? ` · ${currentChatTitle}` : ''}`;
         const sumRow = document.createElement('div');
-        sumRow.className = 'row';
-        sumRow.style.flexWrap = 'wrap';
+        sumRow.className = 'row ai-inline-row';
         const parentInp = document.createElement('input');
         parentInp.type = 'number';
         parentInp.min = '1';
         parentInp.placeholder = 'ID сообщения (для треда)';
-        parentInp.style.flex = '1 1 160px';
+        parentInp.className = 'ai-flex-input';
         parentInp.setAttribute('aria-label', 'ID сообщения для сводки треда');
         const dailyBtn = document.createElement('button');
         dailyBtn.type = 'button';
@@ -130,10 +131,9 @@ export async function openAiToolsModal({
         threadBtn.textContent = 'Сводка треда';
         threadBtn.disabled = !canSummarize;
         const sumOut = document.createElement('div');
-        sumOut.className = 'muted-text';
+        sumOut.className = 'muted-text ai-output-pre';
         sumOut.setAttribute('role', 'status');
         sumOut.setAttribute('aria-live', 'polite');
-        sumOut.style.whiteSpace = 'pre-wrap';
 
         const runSummary = async (mode) => {
           if (dailyBtn.disabled || threadBtn.disabled) return;
@@ -171,14 +171,14 @@ export async function openAiToolsModal({
 
       const searchCard = document.createElement('div');
       searchCard.className = 'card-item stack';
-      const searchTitle = document.createElement('b');
+      const searchTitle = document.createElement('div');
+      searchTitle.className = 'modal-section-heading';
       searchTitle.textContent = 'Семантический поиск (доступные чаты и Wiki)';
       const searchRow = document.createElement('div');
-      searchRow.className = 'row';
-      searchRow.style.flexWrap = 'wrap';
+      searchRow.className = 'row ai-inline-row';
       const searchInp = document.createElement('input');
       searchInp.placeholder = 'Опишите, что нужно найти по смыслу…';
-      searchInp.style.flex = '1 1 180px';
+      searchInp.className = 'ai-flex-input';
       searchInp.setAttribute('aria-label', 'Запрос для семантического поиска');
       const searchBtn = document.createElement('button');
       searchBtn.type = 'button';
@@ -255,16 +255,16 @@ export async function openAiToolsModal({
 
       const msgCard = document.createElement('div');
       msgCard.className = 'card-item stack';
-      const msgTitle = document.createElement('b');
+      const msgTitle = document.createElement('div');
+      msgTitle.className = 'modal-section-heading';
       msgTitle.textContent = 'Голос и перевод сообщения';
       const msgRow = document.createElement('div');
-      msgRow.className = 'row';
-      msgRow.style.flexWrap = 'wrap';
+      msgRow.className = 'row ai-inline-row';
       const msgIdInp = document.createElement('input');
       msgIdInp.type = 'number';
       msgIdInp.min = '1';
       msgIdInp.placeholder = 'ID сообщения';
-      msgIdInp.style.flex = '1 1 130px';
+      msgIdInp.className = 'ai-flex-input--sm';
       msgIdInp.setAttribute('aria-label', 'ID сообщения для расшифровки или перевода');
       const langSel = document.createElement('select');
       langSel.setAttribute('aria-label', 'Язык перевода');
@@ -287,10 +287,9 @@ export async function openAiToolsModal({
       trBtn.textContent = 'Перевести';
       trBtn.disabled = !canTranslate;
       const msgOut = document.createElement('div');
-      msgOut.className = 'muted-text';
+      msgOut.className = 'muted-text ai-output-pre';
       msgOut.setAttribute('role', 'status');
       msgOut.setAttribute('aria-live', 'polite');
-      msgOut.style.whiteSpace = 'pre-wrap';
 
       trnBtn.addEventListener('click', async () => {
         if (trnBtn.disabled) return;

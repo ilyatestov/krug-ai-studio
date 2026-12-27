@@ -28,7 +28,8 @@ export function renderIncomingCallBanner({
 
   const text = document.createElement('div');
   text.className = 'incoming-call-text';
-  const title = document.createElement('b');
+  const title = document.createElement('div');
+  title.className = 'incoming-call-title';
   title.textContent = incoming.mode === 'video' ? 'Входящий видеозвонок' : 'Входящий аудиозвонок';
   const sub = document.createElement('span');
   sub.className = 'muted-text';
@@ -104,7 +105,8 @@ export function renderCallOverlayView({
   header.className = 'call-header';
   const titleWrap = document.createElement('div');
   titleWrap.className = 'call-title-wrap';
-  const title = document.createElement('b');
+  const title = document.createElement('div');
+  title.className = 'call-header-title';
   title.textContent = getChatTitle(activeChatId);
   const meta = document.createElement('span');
   meta.className = 'muted-text tabular-nums';
@@ -123,7 +125,7 @@ export function renderCallOverlayView({
   titleWrap.append(title, meta);
 
   const status = document.createElement('span');
-  status.className = 'call-status-badge';
+  status.className = isReconnecting ? 'call-status-badge' : 'call-status-badge is-live';
   status.setAttribute('role', 'status');
   status.textContent = isReconnecting
     ? 'Переподключение'

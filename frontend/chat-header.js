@@ -364,15 +364,10 @@ export function createChatController({
         void openSavedMessages();
       });
     }
-    if (dom.helpBtn) dom.helpBtn.addEventListener('click', () => openHelpModal({ openModal }));
-    for (const [id, opts] of [
-      ['authFooterAboutBtn', { initialTab: 'features', highlightSection: 'about' }],
-      ['authFooterE2eeBtn', { initialTab: 'features', highlightSection: 'e2ee' }],
-      ['authFooterOfflineBtn', { initialTab: 'features', highlightSection: 'offline' }],
-      ['authFooterHelpBtn', {}],
-    ]) {
-      const btn = document.getElementById(id);
-      if (btn) btn.addEventListener('click', () => openHelpModal({ openModal, ...opts }));
+    if (dom.helpBtn) {
+      dom.helpBtn.addEventListener('click', () =>
+        openHelpModal(state.currentUser ? { openModal } : { openModal, initialTab: 'features' })
+      );
     }
 
     dom.chatSearchInput.addEventListener('input', () => loadChats());

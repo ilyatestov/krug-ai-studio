@@ -1,0 +1,400 @@
+import { CORE_RU_TO_EN } from './i18n-dict.js';
+import { MODALS_RU_TO_EN } from './i18n-dict-modals.js';
+
+export const LANG_STORAGE_KEY = 'krug_lang';
+export const SUPPORTED_LANGS = ['ru', 'en'];
+
+const RU_TO_EN = Object.assign({}, CORE_RU_TO_EN, MODALS_RU_TO_EN);
+const CIS_LANG_PREFIXES = ['ru', 'be', 'uk', 'kk', 'uz', 'ky', 'tg', 'az', 'hy', 'mo'];
+const CIS_TZ_PREFIXES = [
+  'Europe/Moscow', 'Europe/Samara', 'Europe/Volgograd', 'Europe/Saratov',
+  'Europe/Kirov', 'Europe/Ulyanovsk', 'Europe/Astrakhan', 'Europe/Kaliningrad',
+  'Europe/Minsk', 'Europe/Kyiv', 'Europe/Kiev', 'Europe/Chisinau',
+  'Asia/Yekaterinburg', 'Asia/Omsk', 'Asia/Novosibirsk', 'Asia/Barnaul',
+  'Asia/Tomsk', 'Asia/Novokuznetsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk',
+  'Asia/Chita', 'Asia/Yakutsk', 'Asia/Khandyga', 'Asia/Vladivostok',
+  'Asia/Ust-Nera', 'Asia/Magadan', 'Asia/Sakhalin', 'Asia/Srednekolymsk',
+  'Asia/Kamchatka', 'Asia/Anadyr', 'Asia/Almaty', 'Asia/Astana',
+  'Asia/Tashkent', 'Asia/Bishkek', 'Asia/Dushanbe', 'Asia/Ashgabat',
+  'Asia/Yerevan', 'Asia/Baku', 'Asia/Tbilisi',
+];
+
+const HAS_CYRILLIC = /[А-Яа-яЁё]/;
+const TRANSLATABLE_ATTRS = ['placeholder', 'title', 'aria-label'];
+
+// Stores original Russian values so RU -> EN -> RU restores exact source copy.
+const origTextMap = new WeakMap();
+const origAttrMap = new WeakMap();
+
+let activeLang = 'ru';
+let observer = null;
+let isApplying = false;
+
+export function normalizeLang(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'ru' || clean.startsWith('ru-') || clean.startsWith('ru_')) return 'ru';
+  if (clean === 'en' || clean.startsWith('en-') || clean.startsWith('en_')) return 'en';
+  return null;
+}
+
+export function detectInitialLanguage({
+  urlSearch = '',
+  saved = null,
+  browserLanguages = [],
+  timeZone = '',
+} = {}) {
+  try {
+    const params = new URLSearchParams(urlSearch || '');
+    const fromUrl = normalizeLang(params.get('lang'));
+    if (fromUrl) return fromUrl;
+  } catch {}
+
+  const fromSaved = normalizeLang(saved);
+  if (fromSaved) return fromSaved;
+
+  const langs = Array.isArray(browserLanguages) ? browserLanguages : [];
+  for (const entry of langs) {
+    const lower = String(entry || '').trim().toLowerCase();
+    if (!lower) continue;
+    if (CIS_LANG_PREFIXES.some((p) => lower === p || lower.startsWith(`${p}-`) || lower.startsWith(`${p}_`))) {
+      return 'ru';
+    }
+    if (lower === 'en' || lower.startsWith('en-') || lower.startsWith('en_')) {
+      return 'en';
+    }
+  }
+
+  if (langs.length > 0) {
+    const first = String(langs[0] || '').trim().toLowerCase();
+    if (first && !CIS_LANG_PREFIXES.some((p) => first.startsWith(p))) {
+      return 'en';
+    }
+  }
+
+  if (timeZone && CIS_TZ_PREFIXES.some((tz) => timeZone === tz)) {
+    return 'ru';
+  }
+  return 'ru';
+}
+
+export function translateDynamic(trimmed) {
+  let m = trimmed.match(/^\((\d+)\)\s*Круг\s*—\s*чат$/);
+  if (m) return `(${m[1]}) Krug — chat`;
+
+  m = trimmed.match(/^Новые\s*\((\d+)\)$/);
+  if (m) return `Unread (${m[1]})`;
+
+  m = trimmed.match(/^Участники\s*\((\d+)\)$/);
+  if (m) return `Members (${m[1]})`;
+
+  m = trimmed.match(/^Выбрано:\s*(\d+)$/);
+  if (m) return `Selected: ${m[1]}`;
+
+  m = trimmed.match(/^(\d+)\s+из\s+(\d+)$/);
+  if (m) return `${m[1]} of ${m[2]}`;
+
+  m = trimmed.match(/^Непрочитанных сообщений:\s*(\d+)$/);
+  if (m) return `Unread messages: ${m[1]}`;
+
+  m = trimmed.match(/^Чат\s*#(\d+)$/);
+  if (m) return `Chat #${m[1]}`;
+
+  m = trimmed.match(/^(\d+)\s*уч\.$/);
+  if (m) return `${m[1]} mbr.`;
+
+  m = trimmed.match(/^(.+?)\s*·\s*(\d+)\s*уч\.$/);
+  if (m) return `${m[1]} · ${m[2]} mbr.`;
+
+  m = trimmed.match(/^Черновик:\s*([\s\S]*)$/);
+  if (m) return `Draft: ${m[1]}`;
+
+  m = trimmed.match(/^Закреплено\s*·\s*([\s\S]*)$/);
+  if (m) return `Pinned · ${m[1]}`;
+
+  m = trimmed.match(/^Канал\s*·\s*подписчиков:\s*(\d+)$/);
+  if (m) return `Channel · subscribers: ${m[1]}`;
+
+  m = trimmed.match(/^(Группа|Тема|Личный|Канал)\s*·\s*участников:\s*(\d+)\s*·\s*онлайн:\s*(\d+)$/);
+  if (m) {
+    const kind = RU_TO_EN[m[1]] || m[1];
+    return `${kind} · members: ${m[2]} · online: ${m[3]}`;
+  }
+
+  m = trimmed.match(/^Личный\s*·\s*([\s\S]+)$/);
+  if (m) {
+    const rest = m[1].trim();
+    const enRest = rest === 'в сети' ? 'online' : rest === 'Личный чат' ? 'Direct chat' : rest.replace(/^был\(а\)\s+/i, 'last seen ');
+    return `Direct · ${enRest}`;
+  }
+
+  m = trimmed.match(/^(Личный|Канал|Тема|Группа|Заметки)\s*·\s*тихо$/);
+  if (m) return `${RU_TO_EN[m[1]] || m[1]} · muted`;
+
+  m = trimmed.match(/^Закрепить чат «(.+)»$/);
+  if (m) return `Pin chat "${m[1]}"`;
+
+  m = trimmed.match(/^Открепить чат «(.+)»$/);
+  if (m) return `Unpin chat "${m[1]}"`;
+
+  m = trimmed.match(/^Войти через (.+)$/);
+  if (m) return `Continue with ${m[1]}`;
+
+  m = trimmed.match(/^Удалить ответ$/);
+  if (m) return 'Delete reply';
+
+  m = trimmed.match(/^Люди\s*\((\d+)\)$/);
+  if (m) return `People (${m[1]})`;
+
+  m = trimmed.match(/^Скорость воспроизведения:\s*(.+)$/);
+  if (m) return `Playback speed: ${m[1]}`;
+
+  m = trimmed.match(/^Файл:\s*([\s\S]+)$/);
+  if (m) return `File: ${m[1]}`;
+
+  m = trimmed.match(/^Поставить\s+(.+)$/);
+  if (m) return `React ${m[1]}`;
+
+  m = trimmed.match(/^(\d+)\s+(участник|участника|участников)$/);
+  if (m) return `${m[1]} ${Number(m[1]) === 1 ? 'member' : 'members'}`;
+
+  m = trimmed.match(/^(\d+)\s+(чат|чата|чатов)$/);
+  if (m) return `${m[1]} ${Number(m[1]) === 1 ? 'chat' : 'chats'}`;
+
+  m = trimmed.match(/^Точно\s+(.+)\?$/);
+  if (m) {
+    const verb = RU_TO_EN[m[1]] || m[1];
+    return `Confirm ${verb}?`;
+  }
+
+  return null;
+}
+
+export function translatePhrase(raw, lang = 'en') {
+  if (lang !== 'en' || typeof raw !== 'string' || !HAS_CYRILLIC.test(raw)) return raw;
+  const lead = raw.match(/^\s*/)?.[0] || '';
+  const trail = raw.match(/\s*$/)?.[0] || '';
+  const trimmed = raw.slice(lead.length, raw.length - trail.length);
+  if (!trimmed) return raw;
+
+  if (Object.prototype.hasOwnProperty.call(RU_TO_EN, trimmed)) {
+    return lead + RU_TO_EN[trimmed] + trail;
+  }
+  const dynamic = translateDynamic(trimmed);
+  if (dynamic !== null) {
+    return lead + dynamic + trail;
+  }
+  return raw;
+}
+
+function shouldSkipElement(el) {
+  if (!el || typeof el.closest !== 'function') return false;
+  const tag = (el.tagName || '').toUpperCase();
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE') return true;
+  if (el.getAttribute?.('data-i18n-skip') === 'true') return true;
+  if (el.classList?.contains('avatar') || el.classList?.contains('stack-avatar')) return true;
+  if (el.closest('.msg-body, .msg-sender, .reply-quote, .chat-item-name, .chat-item-sender')) {
+    return true;
+  }
+  if (el.closest('.chat-item-sub') && !el.classList?.contains('chat-draft-hint')) {
+    return true;
+  }
+  if (tag === 'OPTION' && el.value) return true;
+  if (el.id === 'chatHeaderTitle' || el.id === 'infoRailTitle') {
+    const t = (el.textContent || '').trim();
+    return t !== 'Выберите чат' && t !== 'Чат' && t !== 'Select a chat' && t !== 'Chat';
+  }
+  if (el.id === 'railWorkspaceName') {
+    const t = (el.textContent || '').trim();
+    return t !== 'Все пространства' && t !== 'All workspaces';
+  }
+  return false;
+}
+
+function translateTextNode(node, lang) {
+  const parent = node.parentElement;
+  if (!parent || shouldSkipElement(parent)) return;
+  if (lang === 'en') {
+    const current = node.nodeValue || '';
+    if (!HAS_CYRILLIC.test(current)) return;
+    if (!origTextMap.has(node)) {
+      origTextMap.set(node, current);
+    }
+    const source = origTextMap.get(node);
+    const next = translatePhrase(source, 'en');
+    if (next !== current) node.nodeValue = next;
+  } else if (origTextMap.has(node)) {
+    const original = origTextMap.get(node);
+    if (node.nodeValue !== original) node.nodeValue = original;
+    origTextMap.delete(node);
+  }
+}
+
+function translateAttributes(el, lang) {
+  if (!el || el.nodeType !== 1 || typeof el.getAttribute !== 'function') return;
+  let stored = origAttrMap.get(el);
+  for (const attr of TRANSLATABLE_ATTRS) {
+    const val = el.getAttribute(attr);
+    if (lang === 'en') {
+      if (!val || !HAS_CYRILLIC.test(val)) continue;
+      if (!stored) {
+        stored = {};
+        origAttrMap.set(el, stored);
+      }
+      if (!(attr in stored)) stored[attr] = val;
+      const next = translatePhrase(stored[attr], 'en');
+      if (next !== val) el.setAttribute(attr, next);
+    } else if (stored && attr in stored) {
+      if (val !== stored[attr]) el.setAttribute(attr, stored[attr]);
+      delete stored[attr];
+    }
+  }
+}
+
+function walkSubtree(root, lang, docRef) {
+  if (!root) return;
+  if (root.nodeType === 3) {
+    translateTextNode(root, lang);
+    return;
+  }
+  if (root.nodeType !== 1 && root.nodeType !== 9) return;
+  if (root.nodeType === 1) {
+    translateAttributes(root, lang);
+    if (root.tagName === 'SCRIPT' || root.tagName === 'STYLE') return;
+  }
+  const walker = docRef.createTreeWalker?.(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */);
+  if (walker) {
+    let cur = walker.nextNode();
+    while (cur) {
+      if (cur.nodeType === 3) {
+        translateTextNode(cur, lang);
+      } else if (cur.nodeType === 1) {
+        translateAttributes(cur, lang);
+      }
+      cur = walker.nextNode();
+    }
+    return;
+  }
+  for (const child of Array.from(root.childNodes || [])) {
+    walkSubtree(child, lang, docRef);
+  }
+}
+
+function syncLangButton(docRef, lang) {
+  const btn = docRef.getElementById?.('langBtn');
+  if (!btn) return;
+  const code = lang === 'en' ? 'EN' : 'RU';
+  if (btn.textContent !== code) btn.textContent = code;
+  const label = lang === 'en'
+    ? 'Language: English (switch to Russian)'
+    : 'Язык: Русский (переключить на английский)';
+  if (btn.getAttribute?.('aria-label') !== label) btn.setAttribute('aria-label', label);
+  if (btn.getAttribute?.('title') !== label) btn.setAttribute('title', label);
+  if (btn.getAttribute?.('data-lang') !== lang) btn.setAttribute('data-lang', lang);
+}
+
+export function getActiveLanguage() {
+  return activeLang;
+}
+
+export function applyLanguage(nextLang, docRef = globalThis.document) {
+  const lang = normalizeLang(nextLang) || 'ru';
+  activeLang = lang;
+  if (!docRef) return lang;
+
+  isApplying = true;
+  try {
+    docRef.documentElement?.setAttribute?.('lang', lang);
+    docRef.documentElement?.setAttribute?.('data-lang', lang);
+    if (lang === 'en') {
+      const enTitle = translatePhrase(docRef.title || '', 'en');
+      if (enTitle !== docRef.title) docRef.title = enTitle;
+    } else if (typeof docRef.title === 'string' && docRef.title.includes('Krug')) {
+      docRef.title = docRef.title.replace('Krug — chat', 'Круг — чат');
+    }
+    if (docRef.body) walkSubtree(docRef.body, lang, docRef);
+    syncLangButton(docRef, lang);
+  } finally {
+    observer?.takeRecords?.();
+    isApplying = false;
+  }
+  return lang;
+}
+
+export function initI18n({
+  docRef = globalThis.document,
+  localStorageRef = globalThis.localStorage,
+  navigatorRef = globalThis.navigator,
+  locationRef = globalThis.location,
+} = {}) {
+  let saved = null;
+  try {
+    saved = localStorageRef?.getItem?.(LANG_STORAGE_KEY) || null;
+  } catch {}
+
+  let timeZone = '';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {}
+
+  const browserLanguages = navigatorRef
+    ? (Array.isArray(navigatorRef.languages) && navigatorRef.languages.length > 0
+      ? navigatorRef.languages
+      : (navigatorRef.language ? [navigatorRef.language] : []))
+    : [];
+
+  const initial = detectInitialLanguage({
+    urlSearch: locationRef?.search || '',
+    saved,
+    browserLanguages,
+    timeZone,
+  });
+
+  applyLanguage(initial, docRef);
+
+  const btn = docRef?.getElementById?.('langBtn');
+  if (btn && !btn.dataset?.i18nBound) {
+    if (btn.dataset) btn.dataset.i18nBound = '1';
+    btn.addEventListener('click', () => {
+      const next = activeLang === 'en' ? 'ru' : 'en';
+      try {
+        localStorageRef?.setItem?.(LANG_STORAGE_KEY, next);
+      } catch {}
+      applyLanguage(next, docRef);
+    });
+  }
+
+  if (typeof MutationObserver === 'function' && docRef?.body && !observer) {
+    observer = new MutationObserver((mutations) => {
+      if (isApplying || activeLang !== 'en') return;
+      isApplying = true;
+      try {
+        for (const m of mutations) {
+          if (m.type === 'characterData') {
+            translateTextNode(m.target, 'en');
+          } else if (m.type === 'attributes') {
+            translateAttributes(m.target, 'en');
+          } else if (m.addedNodes?.length) {
+            for (const node of m.addedNodes) walkSubtree(node, 'en', docRef);
+          }
+        }
+      } finally {
+        observer.takeRecords?.();
+        isApplying = false;
+      }
+    });
+    observer.observe(docRef.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: TRANSLATABLE_ATTRS,
+    });
+    const titleEl = docRef.querySelector?.('title');
+    if (titleEl) {
+      observer.observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+  }
+
+  return initial;
+}

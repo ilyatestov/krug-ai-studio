@@ -5,8 +5,8 @@
 ## 1. Текущее подтверждённое состояние
 
 - **Service Worker**: `frontend/sw.js` → `CACHE_NAME = 'krug-shell-v55'` (поднят в Этапе 7 по явному запросу пользователя).
-- **Модульность**: `50` JS-файлов в `frontend/`, каждый `<= 580` строк.
-- **Тесты и проверки**: `npm test` `235/235` (`62` suites), `tests/ux_ui_audit_fixes.test.ts` `38/38`, `npm run build` и `npm run lint` зелёные.
+- **Модульность**: `53` JS-файлов в `frontend/`, каждый `<= 580` строк.
+- **Тесты и проверки**: `npm test` `243/243` (`63` suites), `tests/ux_ui_audit_fixes.test.ts` `41/41`, `tests/i18n.test.ts` `5/5`, `npm run build` и `npm run lint` зелёные.
 - **Адаптивность и темы**: `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → `12/12` проверок переполнения: `overflowCount: 0`.
 - **Чистота CSS**: нативный `color-scheme: light` / `dark`, общие токены `--accent-teal` / `--teal-soft`, единые заголовки секций/карточек (`.modal-section-heading`, `.card-item-title`), нецелевых `createElement('b')` и статических inline-отступов в `frontend/` не осталось (кроме стилизованных `.ws-section* > b` и динамических runtime-стилей).
 
@@ -21,6 +21,11 @@
 | 7 | Релизный bump `sw.js` (`v54` → `v55`), единые заголовки Admin/E2EE/Calls, бирюзовый `.call-status-badge.is-live`, вынос `.quick-jump-list` / `.quick-jump-main` | `sw.js`, `styles.css`, `admin-modals.js`, `e2ee-modals.js`, `calls-ui.js`, `search-help.js` | #36 |
 | 8 | Класс `.card-item-title` (Org/Bot/AI), вынос последних статических inline-стилей (`.profile-bio-value`, `.msg-edit-save-btn`, `.preview-media-audio`) | `styles.css`, `org-modals.js`, `bot-modals.js`, `ai-modals.js`, `user-modals.js`, `message-item.js`, `ui.js` | #37 |
 | 9 | Живой аудит авторизованного рабочего пространства (`1440`/`768`/`390`): мобильные пилюли реакций (`34×49px`), полное «Уведомления» на `<= 720px`, верхний воздух в `#chatHeader` (`87px`), симметричный `.auth-footer` (`152px 152px`) | `index.html`, `styles.css` | #38 |
+| 10 | Надёжность асинхронных модалок: `requestSeq` + `closed` + `onCleanup` + `showToast` ошибки поиска в материалах пространства и `role="status"` при сбое `/users` в «Новом чате» | `modals/media-modals.js`, `modals/chat-manage.js` | #39 |
+| 11–12 | Чистый экран входа: скролл на уровне `body`, `flex-shrink: 0` для `.auth-brand-pane`, маска `.auth-horizon`, убран `.auth-footer` — все 4 раздела перенесены в `#helpBtn` (открывается сразу на «О Круге» до входа) | `styles.css`, `index.html`, `chat-header.js` | #40 |
+| 13 | Понятный placeholder логина (`«Например, alex_k»`, `maxlength="32"`) и раскрывающаяся подсказка `? Требования к паролю` под `#p` (обязательно `>= 6`, рекомендации с живыми отметками `is-ok`, `<span>`-обёртка для `<code>`) | `index.html`, `auth-ui.js`, `styles.css` | #41 |
+| 14 | Переключатель языка `RU`/`EN` в `.topbar` (`#langBtn`) + автоопределение по `?lang=`, `localStorage`, языку браузера и часовому поясу; обратимый перевод меню, экранов, динамических счётчиков, `<title>` и модалок без затрагивания сообщений | `i18n.js`, `i18n-dict.js`, `i18n-dict-modals.js`, `index.html`, `auth-ui.js`, `styles.css`, `sw.js` | `i18n.test.ts` |
+| 15 | Полное покрытие `RU`/`EN` (860 ключей, `0` дублей) для всех оставшихся модулей: лента, сообщения, опросы, голос, PWA/realtime, профиль/2FA/Push, E2EE, организации, боты, AI, админка + динамические шаблоны | `i18n-dict.js`, `i18n-dict-modals.js`, `i18n.js` | `i18n.test.ts` |
 
 *(Этапы 5–9 внутренней полировки AI Studio поверх зеркала `krug-ai-studio`; не путать с ранним черновиком переноса `32f664cd` в `GPT_HANDOFF.md` §0M.)*
 

@@ -17,10 +17,13 @@ export function openNewChatModal({
   isOpeningNewChatModal = true;
   (async () => {
     let dirUsers = [];
+    let dirLoadFailed = false;
     try {
       const dir = await api('/users');
-      dirUsers = (dir.users || []).filter((u) => currentUser && u.id !== currentUser.id);
-    } catch {} finally {
+      dirUsers = (dir?.users || []).filter((u) => currentUser && u.id !== currentUser.id);
+    } catch {
+      dirLoadFailed = true;
+    } finally {
       isOpeningNewChatModal = false;
     }
     openModal('Новый чат', (body) => {
@@ -48,7 +51,13 @@ export function openNewChatModal({
 
       const pickedIds = new Set();
       let membersBox = null;
-      if (dirUsers.length > 0) {
+      if (dirLoadFailed) {
+        const errHint = document.createElement('div');
+        errHint.className = 'muted-text';
+        errHint.setAttribute('role', 'status');
+        errHint.textContent = 'Не удалось загрузить список пользователей — участников можно добавить позже.';
+        stack.appendChild(errHint);
+      } else if (dirUsers.length > 0) {
         membersBox = document.createElement('div');
         membersBox.className = 'stack';
         const mLbl = document.createElement('label');

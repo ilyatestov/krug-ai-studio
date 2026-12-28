@@ -222,12 +222,19 @@ export async function openWorkspaceMediaModal({
   let searchQuery = '';
   let allItems = [];
   let counts = { media: 0, files: 0, voice: 0, links: 0 };
+  let requestSeq = 0;
+  let closed = false;
+  let debounceTimer = null;
 
   const fetchData = async () => {
+    const seq = ++requestSeq;
+    const wsId = currentWsId;
     const qParam = searchQuery.trim() ? `&q=${encodeURIComponent(searchQuery.trim())}` : '';
-    const res = await api(`/workspaces/${currentWsId}/media?tab=all&limit=120${qParam}`);
+    const res = await api(`/workspaces/${wsId}/media?tab=all&limit=120${qParam}`);
+    if (closed || seq !== requestSeq) return { applied: false, seq };
     counts = res?.counts || { media: 0, files: 0, voice: 0, links: 0 };
     allItems = Array.isArray(res?.items) ? res.items : [];
+    return { applied: true, seq };
   };
 
   try {
@@ -237,7 +244,13 @@ export async function openWorkspaceMediaModal({
     return;
   }
 
-  openModal(`Материалы: ${workspaceName || `Пространство #${currentWsId}`}`, (body) => {
+  openModal(`Материалы: ${workspaceName || `Пространство #${currentWsId}`}`, (body, onCleanup) => {
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => {
+        closed = true;
+        clearTimeout(debounceTimer);
+      });
+    }
     const stack = document.createElement('div');
     stack.className = 'stack shared-media-view';
 
@@ -253,12 +266,16 @@ export async function openWorkspaceMediaModal({
         wsSel.appendChild(opt);
       }
       wsSel.addEventListener('change', async () => {
+        clearTimeout(debounceTimer);
         currentWsId = Number(wsSel.value);
+        const targetSeq = requestSeq + 1;
         try {
-          await fetchData();
-          if (contentBox.isConnected) renderTab();
+          const { applied } = await fetchData();
+          if (applied && !closed && contentBox.isConnected) renderTab();
         } catch (err) {
-          showToast(err?.message || 'Не удалось загрузить материалы пространства');
+          if (!closed && targetSeq === requestSeq) {
+            showToast(err?.message || 'Не удалось загрузить материалы пространства');
+          }
         }
       });
       stack.appendChild(wsSel);
@@ -381,15 +398,20 @@ export async function openWorkspaceMediaModal({
       tabsRow.appendChild(b);
     }
 
-    let debounceTimer = null;
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(async () => {
+        if (closed) return;
+        const targetSeq = requestSeq + 1;
         try {
-          await fetchData();
-          if (contentBox.isConnected) renderTab();
-        } catch {}
+          const { applied } = await fetchData();
+          if (applied && !closed && contentBox.isConnected) renderTab();
+        } catch (err) {
+          if (!closed && targetSeq === requestSeq) {
+            showToast(err?.message || 'Не удалось выполнить поиск материалов');
+          }
+        }
       }, 220);
     });
 

@@ -5,6 +5,7 @@ import {
   getTextScalePreference,
 } from './format.js';
 import { setButtonIcon } from './icons.js';
+import { initI18n } from './i18n.js';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -52,6 +53,7 @@ export function createAuthController({
       dom.sidebarToggleBtn.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
     }
     updateThemeIcon();
+    initI18n();
   }
 
   function clearSession() {
@@ -119,6 +121,10 @@ export function createAuthController({
     if (dom.quickSwitchBtn) dom.quickSwitchBtn.classList.add('hidden');
     dom.chatlistEl.innerHTML = '';
     dom.messagesEl.innerHTML = '';
+    const passRulesPanel = dom.$('passRulesPanel');
+    const passRulesBtn = dom.$('passRulesBtn');
+    if (passRulesPanel) passRulesPanel.classList.add('hidden');
+    if (passRulesBtn) passRulesBtn.setAttribute('aria-expanded', 'false');
     actions.updateScrollBottomButton();
   }
 
@@ -359,6 +365,28 @@ export function createAuthController({
         dom.togglePassBtn.setAttribute('aria-pressed', String(!showing));
         dom.togglePassBtn.title = nextLabel;
       });
+    }
+    const passRulesBtn = dom.$('passRulesBtn');
+    const passRulesPanel = dom.$('passRulesPanel');
+    const syncPasswordRules = () => {
+      const val = dom.pInput ? String(dom.pInput.value || '') : '';
+      const lenEl = dom.$('pwRuleLen');
+      const mixEl = dom.$('pwRuleMix');
+      const numEl = dom.$('pwRuleNum');
+      if (lenEl) lenEl.classList.toggle('is-ok', val.length >= 6);
+      if (mixEl) mixEl.classList.toggle('is-ok', /[a-zа-яё]/.test(val) && /[A-ZА-ЯЁ]/.test(val));
+      if (numEl) numEl.classList.toggle('is-ok', /\d/.test(val) && /[^A-Za-zА-Яа-яЁё0-9]/.test(val));
+    };
+    if (passRulesBtn && passRulesPanel) {
+      passRulesBtn.addEventListener('click', () => {
+        const willOpen = passRulesPanel.classList.contains('hidden');
+        passRulesPanel.classList.toggle('hidden', !willOpen);
+        passRulesBtn.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) syncPasswordRules();
+      });
+    }
+    if (dom.pInput) {
+      dom.pInput.addEventListener('input', syncPasswordRules);
     }
     for (const authInp of [dom.uInput, dom.pInput, dom.totpInput].filter(Boolean)) {
       authInp.addEventListener('keydown', (e) => {

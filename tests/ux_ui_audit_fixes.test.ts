@@ -2266,23 +2266,19 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.equal(openBraces, closeBraces, 'styles.css braces must stay balanced');
   });
 
-  it('Stage 4: dark theme default, clickable auth footer, tabbed help modal, polished chat modals, and unclipped focus rings', async () => {
+  it('Stage 4: dark theme default, tabbed help modal with About/E2EE/Offline, polished chat modals, and unclipped focus rings', async () => {
     const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
     assert.ok(html.includes('<html lang="ru" data-theme="dark">'));
     assert.ok(html.includes('<meta name="theme-color" content="#0c1220">'));
-    for (const id of ['authFooterAboutBtn', 'authFooterE2eeBtn', 'authFooterOfflineBtn', 'authFooterHelpBtn']) {
-      assert.ok(html.includes(`id="${id}"`), `Missing clickable auth footer button #${id}`);
-    }
-    assert.equal((html.match(/class="auth-footer-btn"/g) || []).length, 4);
+    assert.ok(html.includes('aria-label="Справка и о Круге"'));
+    assert.ok(!html.includes('auth-footer'), 'auth footer links moved into #helpBtn modal');
 
     const authUiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'auth-ui.js'), 'utf8');
     assert.ok(authUiSrc.includes("stored === 'light' || stored === 'dark' ? stored : 'dark'"));
     assert.ok(authUiSrc.includes("meta[name=\"theme-color\"]"));
 
     const chatHeaderSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'chat-header.js'), 'utf8');
-    for (const key of ['about', 'e2ee', 'offline']) {
-      assert.ok(chatHeaderSrc.includes(`highlightSection: '${key}'`), `Footer wiring must highlight ${key}`);
-    }
+    assert.ok(chatHeaderSrc.includes("state.currentUser ? { openModal } : { openModal, initialTab: 'features' }"));
 
     const { doc, makeNode } = createFakeDom();
     const prevDoc = (globalThis as { document?: unknown }).document;
@@ -2354,7 +2350,7 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.ok(!threadSrc.includes("header.style.flexWrap = 'wrap'"));
 
     const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
-    assert.ok(css.includes('.auth-footer-btn'));
+    assert.ok(!css.includes('.auth-footer-btn'), 'dead .auth-footer-btn styles removed');
     assert.ok(css.includes('.help-guide-card.is-highlighted'));
     assert.ok(css.includes('outline-offset: -2px;'));
     assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
@@ -2490,16 +2486,173 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
   });
 
-  it('Stage 9: sleek mobile reaction pills, chatHeader top padding, symmetrical auth-footer, and full mobile notif label', () => {
+  it('Stage 9: sleek mobile reaction pills, chatHeader top padding, and full mobile notif label', () => {
     const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
     assert.ok(html.includes('notif-label-full'));
     assert.ok(html.includes('notif-label-short'));
 
     const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
-    assert.ok(css.includes('grid-template-columns: repeat(2, minmax(0, 1fr));'));
     assert.ok(css.includes('min-height: 34px;\n    min-width: 46px;'));
     assert.ok(css.includes('padding: 0.42rem 0.55rem 0.24rem;'));
     assert.ok(css.includes('.notif-label-full'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
+  it('Stage 10: media-modals guards stale search races, cancels debounce on cleanup, surfaces errors, and chat-manage reports /users failure', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openWorkspaceMediaModal } = await import('../frontend/modals/media-modals.js');
+      const modalBody = makeNode('div');
+      const toasts: string[] = [];
+      let cleanupFn: (() => void) | null = null;
+
+      type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+      const pendingByUrl = new Map<string, Deferred>();
+      const apiCalls: string[] = [];
+
+      await openWorkspaceMediaModal({
+        workspaceId: 9,
+        workspaceName: 'Тест',
+        api: (url: string) => {
+          apiCalls.push(url);
+          if (!url.includes('&q=')) {
+            return Promise.resolve({
+              counts: { media: 0, files: 1, voice: 0, links: 0 },
+              items: [{ kind: 'files', file: { id: 1, filename: 'init.pdf', size: 10 }, chat_title: 'Общий', message_id: 1, chat_id: 2 }],
+            });
+          }
+          return new Promise((resolve, reject) => {
+            pendingByUrl.set(url, { resolve, reject });
+          });
+        },
+        fetchFileBlob: async () => { throw new Error('unused'); },
+        thumbUrlCache: new Map(),
+        formatTime: () => '12:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(modalBody, (fn) => { cleanupFn = fn; }),
+        closeModal: () => {},
+        showToast: (msg: string) => toasts.push(msg),
+        onOpenLightbox: () => {},
+        onJumpToChatMessage: () => {},
+      });
+
+      const searchInput = modalBody.querySelector('input')!;
+      const tabs = modalBody.querySelectorAll('button').filter((b) => b.attributes.role === 'tab');
+      tabs[1].dispatch('click'); // Switch to files tab
+
+      // Trigger slow "alpha" search
+      searchInput.value = 'alpha';
+      searchInput.dispatch('input');
+      await new Promise((r) => setTimeout(r, 250));
+      const alphaUrl = apiCalls.find((u) => u.includes('q=alpha'))!;
+      assert.ok(alphaUrl, 'alpha search request should fire');
+
+      // Trigger faster "beta" search
+      searchInput.value = 'beta';
+      searchInput.dispatch('input');
+      await new Promise((r) => setTimeout(r, 250));
+      const betaUrl = apiCalls.find((u) => u.includes('q=beta'))!;
+      assert.ok(betaUrl, 'beta search request should fire');
+
+      const collectText = (n: FakeNode): string =>
+        [n.textContent || '', ...n.children.map(collectText)].join(' ');
+
+      // Resolve "beta" FIRST, then stale "alpha" SECOND
+      pendingByUrl.get(betaUrl)!.resolve({
+        counts: { media: 0, files: 1, voice: 0, links: 0 },
+        items: [{ kind: 'files', file: { id: 2, filename: 'FRESH.pdf', size: 10 }, chat_title: 'Общий', message_id: 2, chat_id: 2 }],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(collectText(modalBody).includes('FRESH.pdf'), true, 'fresh search result should render');
+
+      pendingByUrl.get(alphaUrl)!.resolve({
+        counts: { media: 0, files: 1, voice: 0, links: 0 },
+        items: [{ kind: 'files', file: { id: 3, filename: 'STALE.pdf', size: 10 }, chat_title: 'Общий', message_id: 3, chat_id: 2 }],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(collectText(modalBody).includes('STALE.pdf'), false, 'stale search must not overwrite fresh results');
+      assert.equal(collectText(modalBody).includes('FRESH.pdf'), true, 'fresh search result must remain');
+
+      // Rejecting latest search surfaces toast instead of silent catch
+      searchInput.value = 'boom';
+      searchInput.dispatch('input');
+      await new Promise((r) => setTimeout(r, 250));
+      const boomUrl = apiCalls.find((u) => u.includes('q=boom'))!;
+      pendingByUrl.get(boomUrl)!.reject(new Error('Доступ отозван'));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.ok(toasts.includes('Доступ отозван'), 'latest search failure should notify user via toast');
+
+      // Closing modal cancels pending debounce timer
+      const callsBefore = apiCalls.length;
+      searchInput.value = 'cancelled';
+      searchInput.dispatch('input');
+      assert.ok(typeof cleanupFn === 'function', 'onCleanup should be registered');
+      cleanupFn!();
+      await new Promise((r) => setTimeout(r, 260));
+      assert.equal(apiCalls.length, callsBefore, 'closing modal must cancel pending debounced search');
+
+      // openNewChatModal shows inline role="status" notice when /users fails
+      const { openNewChatModal } = await import('../frontend/modals/chat-manage.js');
+      const chatModalBody = makeNode('div');
+      openNewChatModal({
+        currentUser: { id: 1 },
+        api: async () => { throw new Error('500'); },
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(chatModalBody),
+        closeModal: () => {},
+        onCreated: () => {},
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const hint = chatModalBody.querySelectorAll('div').find((d) => d.attributes.role === 'status');
+      assert.ok(hint, 'openNewChatModal should render inline status hint when /users fails');
+      assert.match(hint!.textContent, /Не удалось загрузить список пользователей/);
+
+      const mediaLines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'media-modals.js'), 'utf8').trimEnd().split('\n').length;
+      const chatManageLines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'chat-manage.js'), 'utf8').trimEnd().split('\n').length;
+      assert.ok(mediaLines <= 580 && chatManageLines <= 580, 'JS files must stay <= 580 lines');
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 11-12: clean mobile auth screen without clipping or footer clutter; #helpBtn opens About/E2EE/Offline', () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('mask-image: linear-gradient(to bottom, transparent 0%, #000 38%, #000 100%);'), '.auth-horizon needs top fade mask');
+    assert.ok(css.includes('height: auto;\n    min-height: 100dvh;\n    overflow-y: auto;'), 'mobile auth body must scroll naturally');
+    assert.ok(css.includes('max-height: none;\n    overflow: hidden;'), 'mobile #auth must not trap clipped inner scroll');
+    assert.ok(css.includes('flex-shrink: 0;\n    padding: 1.45rem 1.25rem 1.3rem;'), 'mobile .auth-brand-pane must not shrink/clip');
+    assert.ok(!css.includes('.auth-footer'), 'auth footer CSS removed after consolidating into #helpBtn');
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+    const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+    assert.ok(!html.includes('auth-footer'), 'auth footer markup removed');
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
+  it('Stage 13: clear username placeholder, collapsible password hint panel with honest live rules, and span-wrapped flex items', () => {
+    const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+    assert.ok(html.includes('id="u" autocomplete="username" placeholder="Например, alex_k" maxlength="32"'), '#u must use clear example placeholder');
+    assert.ok(!html.includes('latin_name'), 'cryptic latin_name placeholder must be removed');
+    assert.ok(html.includes('id="passRulesBtn" type="button" class="auth-hint-toggle" aria-expanded="false" aria-controls="passRulesPanel"'));
+    assert.ok(html.includes('id="passRulesPanel" class="auth-hint-panel hidden" role="region"'));
+    assert.ok(html.includes('<li id="pwRuleNum" class="pw-rule"><span>Цифра и спецсимвол, например <code>!@#</code> (рекомендуем)</span></li>'), '#pwRuleNum text must be wrapped in <span> to prevent flex splitting around <code>');
+    assert.ok(html.includes('(обязательно)') && html.includes('(рекомендуем)'), 'must clearly distinguish required vs recommended password rules');
+
+    const authSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'auth-ui.js'), 'utf8');
+    assert.ok(authSrc.includes('syncPasswordRules'));
+    assert.ok(authSrc.includes("dom.$('passRulesBtn')"));
+    assert.ok(authSrc.includes("dom.$('passRulesPanel')"));
+    assert.ok(authSrc.includes("val.length >= 6"));
+    assert.ok(authSrc.trimEnd().split('\n').length <= 580, 'auth-ui.js must stay <= 580 lines');
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('.auth-hint-panel') && css.includes('.pw-rule.is-ok::before'));
     assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
 
     const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');

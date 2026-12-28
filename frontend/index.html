@@ -53,7 +53,8 @@
   </div>
   <div class="header-right">
     <button id="quickSwitchBtn" class="ghost sm hidden" type="button" title="Глобальный поиск по чатам, сообщениям и людям (Ctrl+K)" aria-label="Глобальный поиск">Поиск <span class="kbd-hint hide-mobile">Ctrl+K</span></button>
-    <button id="helpBtn" class="ghost sm icon-btn" type="button" title="Справка и горячие клавиши (?)" aria-label="Справка и горячие клавиши">?</button>
+    <button id="langBtn" class="ghost sm lang-btn" type="button" title="Язык: Русский (переключить на английский)" aria-label="Язык: Русский (переключить на английский)" data-lang="ru">RU</button>
+    <button id="helpBtn" class="ghost sm icon-btn" type="button" title="Справка и о Круге (?)" aria-label="Справка и о Круге">?</button>
     <button id="installPwaBtn" class="ghost sm hidden" type="button" aria-label="Установить приложение">Установить</button>
     <button id="adminBtn" class="ghost sm hidden" type="button">Админ</button>
     <button id="themeBtn" class="ghost sm icon-btn" type="button" title="Сменить тему оформления" aria-label="Сменить тему"></button>
@@ -112,11 +113,27 @@
       <p class="auth-subtitle">Войдите в аккаунт или создайте новый</p>
     </div>
     <label for="u">Имя пользователя</label>
-    <input id="u" autocomplete="username" placeholder="latin_name">
+    <input id="u" autocomplete="username" placeholder="Например, alex_k" maxlength="32">
     <label for="p">Пароль</label>
     <div class="password-field">
       <input id="p" type="password" autocomplete="current-password" placeholder="Минимум 6 символов">
       <button id="togglePassBtn" type="button" class="password-toggle" aria-label="Показать пароль" aria-pressed="false" title="Показать пароль"></button>
+    </div>
+    <div class="auth-pass-hint-row">
+      <button id="passRulesBtn" type="button" class="auth-hint-toggle" aria-expanded="false" aria-controls="passRulesPanel">
+        <span class="auth-hint-q" aria-hidden="true">?</span>
+        <span>Требования к паролю</span>
+      </button>
+    </div>
+    <div id="passRulesPanel" class="auth-hint-panel hidden" role="region" aria-label="Требования и советы по паролю">
+      <div class="auth-hint-title">Как создать надёжный пароль</div>
+      <ul class="auth-hint-list">
+        <li id="pwRuleLen" class="pw-rule"><span>Минимум 6 символов (обязательно)</span></li>
+        <li id="pwRuleMix" class="pw-rule"><span>Заглавные и строчные буквы (рекомендуем)</span></li>
+        <li id="pwRuleNum" class="pw-rule"><span>Цифра и спецсимвол, например <code>!@#</code> (рекомендуем)</span></li>
+        <li class="pw-rule"><span>Не используйте логин или простые комбинации</span></li>
+      </ul>
+      <p class="auth-hint-note">Логин: 3–32 символа — латиница, цифры, <code>.</code> <code>_</code> <code>-</code>.</p>
     </div>
     <div id="totpWrap" class="hidden">
       <label for="totp">Код 2FA (TOTP)</label>
@@ -134,15 +151,6 @@
     <p id="authErr" role="alert"></p>
   </div>
 </section>
-<footer class="auth-footer" aria-label="О приложении">
-  <button id="authFooterAboutBtn" type="button" class="auth-footer-btn">О Круге</button>
-  <span aria-hidden="true">·</span>
-  <button id="authFooterE2eeBtn" type="button" class="auth-footer-btn">E2EE-шифрование</button>
-  <span aria-hidden="true">·</span>
-  <button id="authFooterOfflineBtn" type="button" class="auth-footer-btn">Офлайн и PWA</button>
-  <span aria-hidden="true">·</span>
-  <button id="authFooterHelpBtn" type="button" class="auth-footer-btn">Справка</button>
-</footer>
 
 <div id="app" aria-hidden="true">
   <nav id="appRail" aria-label="Разделы приложения">

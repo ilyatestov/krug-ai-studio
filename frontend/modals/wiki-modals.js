@@ -24,31 +24,28 @@ function buildHierarchyList(pages) {
 }
 
 export async function openWorkspaceWikiModal({
-  workspaceId,
-  workspaceName,
-  api,
-  getAuthHeaders,
-  state,
-  formatTime,
-  openModal,
-  closeModal,
-  showToast,
-  onOpenChat,
+  workspaceId, workspaceName, api, getAuthHeaders, state,
+  formatTime, openModal, closeModal, showToast, onOpenChat,
 }) {
   let currentWsId = Number(workspaceId);
   let currentWsName = workspaceName || `#${currentWsId}`;
   let pages = [];
   let searchQuery = '';
   let activePage = null;
+  let closed = false;
+  let requestSeq = 0;
 
-  const loadPages = async () => {
-    const q = searchQuery.trim();
-    const res = await api(`/workspaces/${currentWsId}/wiki${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  const loadPages = async (wsId = currentWsId, qRaw = searchQuery) => {
+    const seq = ++requestSeq;
+    const q = qRaw.trim();
+    const res = await api(`/workspaces/${wsId}/wiki${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    if (closed || seq !== requestSeq) return false;
     pages = Array.isArray(res?.pages) ? res.pages : [];
+    return true;
   };
 
   let onAccessRevoked = null;
-  const downloadExport = async (url, fallbackFilename) => {
+  const downloadExport = async (url, fallbackFilename, expectedWsId = currentWsId) => {
     try {
       const res = await fetch(url, {
         headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : {},
@@ -56,6 +53,7 @@ export async function openWorkspaceWikiModal({
       });
       if (!res.ok) throw Object.assign(new Error(res.status === 403 ? 'Нет доступа к этому рабочему пространству' : 'Не удалось экспортировать Wiki'), { status: res.status });
       const blob = await res.blob();
+      if (closed) return;
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objUrl;
@@ -65,6 +63,7 @@ export async function openWorkspaceWikiModal({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
     } catch (err) {
+      if (closed || expectedWsId !== currentWsId) return;
       if (onAccessRevoked && isAccessDeniedError(err)) return onAccessRevoked(err);
       showToast(err?.message || 'Ошибка экспорта');
     }
@@ -77,7 +76,8 @@ export async function openWorkspaceWikiModal({
     return;
   }
 
-  openModal(`База знаний · ${currentWsName}`, (body) => {
+  openModal(`База знаний · ${currentWsName}`, (body, onCleanup) => {
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; requestSeq += 1; });
     const root = document.createElement('div');
     root.className = 'stack wiki-modal-view';
 
@@ -117,11 +117,13 @@ export async function openWorkspaceWikiModal({
           const found = workspaces.find((w) => Number(w.id) === nextId);
           currentWsId = nextId;
           currentWsName = found?.name || `#${nextId}`;
+          const mySeq = requestSeq + 1;
           try {
-            await loadPages();
+            if (!(await loadPages(nextId, searchQuery))) return;
             syncModalTitle();
             renderList();
           } catch (err) {
+            if (closed || mySeq !== requestSeq) return;
             currentWsId = prevId;
             currentWsName = prevName;
             wsSel.value = String(prevId);
@@ -144,10 +146,12 @@ export async function openWorkspaceWikiModal({
       const runSearch = async () => {
         searchQuery = searchInput.value;
         searchBtn.disabled = true;
+        const mySeq = requestSeq + 1;
         try {
-          await loadPages();
+          if (!(await loadPages(currentWsId, searchQuery))) return;
           renderList();
         } catch (err) {
+          if (closed || mySeq !== requestSeq) return;
           if (isAccessDeniedError(err)) return renderAccessRevoked(err);
           showToast(err?.message || 'Ошибка поиска');
           searchBtn.disabled = false;

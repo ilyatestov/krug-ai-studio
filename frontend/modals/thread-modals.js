@@ -44,7 +44,8 @@ export async function openThreadModal({
   const rootId = Number(data.root_message_id || root.id);
   const initialReplies = Array.isArray(data.replies) ? data.replies : [];
 
-  openModal('Тред обсуждения', (body) => {
+  openModal('Тред обсуждения', (body, onCleanup) => {
+    let focusTimer = null;
     const view = document.createElement('div');
     view.className = 'thread-view';
     view.dataset.threadRootId = String(rootId);
@@ -212,7 +213,7 @@ export async function openThreadModal({
 
       form.append(input, submitBtn);
       view.appendChild(form);
-      setTimeout(() => {
+      focusTimer = setTimeout(() => {
         if (view.isConnected) input.focus();
       }, 30);
     }
@@ -226,5 +227,14 @@ export async function openThreadModal({
       appendReply,
       updateCount,
     };
+
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => {
+        if (focusTimer) clearTimeout(focusTimer);
+        if (state.activeThread?.chatId === chatId && state.activeThread?.rootId === rootId) {
+          state.activeThread = null;
+        }
+      });
+    }
   });
 }

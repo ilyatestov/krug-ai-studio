@@ -376,4 +376,5 @@ export const CORE_RU_TO_EN = {
   'Учетная запись заблокирована': 'Account blocked',
   'Сессия завершена': 'Session revoked',
   'Собеседник': 'Contact',
+  'Отменить загрузку': 'Cancel upload',
 };

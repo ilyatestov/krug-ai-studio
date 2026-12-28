@@ -284,6 +284,7 @@
     <div id="searchBar">
       <div class="search-bar-main">
         <input id="msgSearchInput" placeholder="Поиск по сообщениям…" aria-label="Поиск по сообщениям">
+        <span id="searchResultCount" class="search-result-count tabular-nums hidden" role="status" aria-live="polite"></span>
         <button id="msgSearchBtn" type="button" class="sm">Найти</button>
         <button id="msgSearchClearBtn" type="button" class="secondary sm" aria-label="Сбросить поиск">✕</button>
       </div>
@@ -315,6 +316,7 @@
       <div class="upload-progress-track">
         <div id="uploadProgressBar" class="upload-progress-fill"></div>
       </div>
+      <button id="uploadCancelBtn" type="button" class="secondary sm upload-cancel-btn" aria-label="Отменить загрузку" title="Отменить загрузку">✕</button>
     </div>
     <div id="replyBanner">
       <span id="replyText"></span>

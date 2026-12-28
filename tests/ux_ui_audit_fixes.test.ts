@@ -2659,4 +2659,187 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
   });
 
+  it('Stage 16: Wiki modal guards stale workspace-switch races, Task/Thread clean up timers and active refs, and i18n covers Wiki headers', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openWorkspaceWikiModal } = await import('../frontend/modals/wiki-modals.js');
+      const modalBody = makeNode('div');
+      let wikiCleanup: (() => void) | null = null;
+      type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+      const pending = new Map<string, Deferred>();
+
+      await openWorkspaceWikiModal({
+        workspaceId: 1,
+        workspaceName: 'Alpha',
+        state: { workspaces: [{ id: 1, name: 'Alpha' }, { id: 2, name: 'Beta' }] },
+        api: (url: string) => {
+          if (url === '/workspaces/1/wiki' && !pending.has('initDone')) {
+            pending.set('initDone', { resolve: () => {}, reject: () => {} });
+            return Promise.resolve({ pages: [{ id: 1, title: 'Init Page', content: '', parent_id: null }] });
+          }
+          return new Promise((resolve, reject) => { pending.set(url, { resolve, reject }); });
+        },
+        getAuthHeaders: () => ({}),
+        formatTime: () => '12:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(modalBody, (fn) => { wikiCleanup = fn; }),
+        closeModal: () => {},
+        showToast: () => {},
+        onOpenChat: () => {},
+      });
+
+      const collectText = (n: FakeNode): string =>
+        [n.textContent || '', ...n.children.map(collectText)].join(' ');
+
+      const wsSel = modalBody.querySelector('select')!;
+      // Switch to Beta (slow)
+      wsSel.value = '2';
+      wsSel.dispatch('change');
+      // Quickly switch back to Alpha (fast)
+      wsSel.value = '1';
+      wsSel.dispatch('change');
+
+      // Resolve Alpha FIRST, then stale Beta SECOND
+      const alphaKey = Array.from(pending.keys()).find((k) => k === '/workspaces/1/wiki')!;
+      const betaKey = Array.from(pending.keys()).find((k) => k === '/workspaces/2/wiki')!;
+      pending.get(alphaKey)!.resolve({ pages: [{ id: 10, title: 'FRESH_ALPHA', content: '', parent_id: null }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(collectText(modalBody).includes('FRESH_ALPHA'), true, 'fresh Alpha wiki page should render');
+
+      pending.get(betaKey)!.resolve({ pages: [{ id: 20, title: 'STALE_BETA', content: '', parent_id: null }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(collectText(modalBody).includes('STALE_BETA'), false, 'stale Beta response must not overwrite fresh Alpha pages');
+      assert.equal(collectText(modalBody).includes('FRESH_ALPHA'), true, 'fresh Alpha wiki page must remain');
+
+      assert.equal(typeof wikiCleanup, 'function', 'wiki modal must register onCleanup');
+      wikiCleanup!();
+
+      const wikiLines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'wiki-modals.js'), 'utf8').trimEnd().split('\n').length;
+      const taskSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'task-modals.js'), 'utf8');
+      const threadSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'thread-modals.js'), 'utf8');
+      assert.ok(wikiLines <= 580, `wiki-modals.js must stay <= 580 lines (${wikiLines})`);
+      assert.ok(taskSrc.includes('refreshSeq') && taskSrc.includes('state.activeTasks = null'));
+      assert.ok(threadSrc.includes('clearTimeout(focusTimer)') && threadSrc.includes('state.activeThread = null'));
+      assert.ok(taskSrc.trimEnd().split('\n').length <= 580);
+      assert.ok(threadSrc.trimEnd().split('\n').length <= 580);
+
+      const { translatePhrase } = await import('../frontend/i18n.js');
+      assert.equal(translatePhrase('База знаний · Команда', 'en'), 'Knowledge base · Команда');
+      assert.equal(translatePhrase('Пространство: Продукт', 'en'), 'Workspace: Продукт');
+
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 17: upload AbortController cancel, in-chat search stale-response race guard + match counter, and i18n/CSS invariants', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { uploadFileWithProgress, bindChatSearchEvents } = await import('../frontend/ui.js');
+
+      // Pre-aborted AbortSignal rejects immediately without starting XHR
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await assert.rejects(
+        () => uploadFileWithProgress('/files/upload', {}, 'tok', () => {}, { signal: preAborted.signal }),
+        /Загрузка файла отменена/
+      );
+
+      // In-chat search: stale response must not overwrite fresh result, and match count updates/hides cleanly
+      type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+      const pending = new Map<string, Deferred>();
+      const rendered: string[] = [];
+      const searchResultCount = makeNode('span');
+      searchResultCount.classList.add('hidden');
+      const dom = {
+        searchToggleBtn: makeNode('button'),
+        searchBar: makeNode('div'),
+        msgSearchInput: makeNode('input'),
+        msgSearchType: makeNode('select'),
+        msgSearchSender: makeNode('select'),
+        msgSearchDateFrom: makeNode('input'),
+        msgSearchDateTo: makeNode('input'),
+        msgSearchBtn: makeNode('button'),
+        msgSearchClearBtn: makeNode('button'),
+        searchResultCount,
+        messagesEl: makeNode('div'),
+      };
+      dom.searchBar.style.display = 'flex';
+      dom.msgSearchType.value = 'all';
+
+      const state = {
+        currentChatId: 7,
+        isSearchView: false,
+        currentChatInfo: { members: [] },
+      };
+
+      bindChatSearchEvents({
+        state,
+        dom,
+        api: (url: string) => new Promise((resolve, reject) => { pending.set(url, { resolve, reject }); }),
+        actions: {
+          loadMessages: () => {},
+          renderEmptyState: () => { rendered.push('EMPTY'); },
+          appendMessage: (m: { body: string }) => { rendered.push(m.body); },
+        },
+        showToast: () => {},
+      });
+
+      dom.msgSearchInput.value = 'old';
+      dom.msgSearchBtn.click();
+      dom.msgSearchInput.value = 'new';
+      dom.msgSearchBtn.click();
+
+      const oldUrl = Array.from(pending.keys()).find((u) => u.includes('q=old'))!;
+      const newUrl = Array.from(pending.keys()).find((u) => u.includes('q=new'))!;
+      pending.get(newUrl)!.resolve({ messages: [{ body: 'FRESH_1' }, { body: 'FRESH_2' }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.deepEqual(rendered, ['FRESH_1', 'FRESH_2']);
+      assert.equal(searchResultCount.textContent, 'Найдено: 2');
+      assert.equal(searchResultCount.classList.contains('hidden'), false);
+
+      pending.get(oldUrl)!.resolve({ messages: [{ body: 'STALE' }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.deepEqual(rendered, ['FRESH_1', 'FRESH_2'], 'stale search response must be ignored');
+      assert.equal(searchResultCount.textContent, 'Найдено: 2');
+
+      dom.msgSearchClearBtn.click();
+      assert.equal(searchResultCount.textContent, '');
+      assert.equal(searchResultCount.classList.contains('hidden'), true);
+
+      const { translatePhrase } = await import('../frontend/i18n.js');
+      assert.equal(translatePhrase('Найдено: 7', 'en'), 'Found: 7');
+      assert.equal(translatePhrase('Отменить загрузку', 'en'), 'Cancel upload');
+
+      const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+      assert.ok(html.includes('id="searchResultCount"'));
+      assert.ok(html.includes('id="uploadCancelBtn"'));
+
+      const composerSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'composer.js'), 'utf8');
+      const uiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'ui.js'), 'utf8');
+      const stateSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'state.js'), 'utf8');
+      assert.ok(composerSrc.includes('activeUploadAbort') && composerSrc.includes('uploadHideTimer'));
+      assert.ok(uiSrc.includes('cleanupAbort') && uiSrc.includes('searchSeq'));
+      assert.ok(composerSrc.trimEnd().split('\n').length <= 580);
+      assert.ok(uiSrc.trimEnd().split('\n').length <= 580);
+      assert.ok(stateSrc.trimEnd().split('\n').length <= 580);
+
+      const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+      assert.ok(css.includes('.search-result-count') && css.includes('.upload-cancel-btn'));
+      assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
 });
+

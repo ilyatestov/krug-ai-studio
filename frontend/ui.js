@@ -54,25 +54,46 @@ export function resetSearchFilterInputs(dom) {
 }
 
 export function bindChatSearchEvents({ state, dom, api, actions, showToast }) {
+  let searchSeq = 0;
+  const setResultCount = (count) => {
+    if (!dom.searchResultCount) return;
+    if (count === null || count === undefined) {
+      dom.searchResultCount.textContent = '';
+      dom.searchResultCount.classList.add('hidden');
+      return;
+    }
+    dom.searchResultCount.textContent = `Найдено: ${count}`;
+    dom.searchResultCount.classList.remove('hidden');
+  };
   const runSearch = async () => {
     if (!state.currentChatId) return;
+    const chatId = state.currentChatId;
     const { params, hasQueryOrFilters } = buildChatSearchParams(dom);
-    if (!hasQueryOrFilters) return actions.loadMessages(state.currentChatId);
+    if (!hasQueryOrFilters) {
+      searchSeq += 1;
+      setResultCount(null);
+      return actions.loadMessages(chatId);
+    }
+    const seq = ++searchSeq;
     try {
       state.isSearchView = true;
-      const res = await api(`/chats/${state.currentChatId}/messages/search?${params.toString()}`);
+      const res = await api(`/chats/${chatId}/messages/search?${params.toString()}`);
+      if (seq !== searchSeq || state.currentChatId !== chatId) return;
       dom.messagesEl.innerHTML = '';
       const found = res.messages || [];
+      setResultCount(found.length);
       if (found.length === 0) actions.renderEmptyState('search');
       else for (const m of found) actions.appendMessage(m);
     } catch (err) {
+      if (seq !== searchSeq || state.currentChatId !== chatId) return;
       showToast(err?.message || 'Не удалось выполнить поиск');
     }
   };
   dom.searchToggleBtn.addEventListener('click', () => {
     const visible = dom.searchBar.style.display === 'flex';
     dom.searchBar.style.display = visible ? 'none' : 'flex';
-    if (!visible) {
+    if (visible) setResultCount(null);
+    else {
       syncSearchSenderOptions(dom.msgSearchSender, state.currentChatInfo?.members);
       dom.msgSearchInput.focus();
     }
@@ -85,6 +106,8 @@ export function bindChatSearchEvents({ state, dom, api, actions, showToast }) {
     if (el) el.addEventListener('change', () => { if (dom.searchBar.style.display === 'flex') void runSearch(); });
   });
   dom.msgSearchClearBtn.addEventListener('click', () => {
+    searchSeq += 1;
+    setResultCount(null);
     resetSearchFilterInputs(dom);
     dom.searchBar.style.display = 'none';
     if (state.currentChatId) actions.loadMessages(state.currentChatId);
@@ -219,9 +242,23 @@ export function createModalController(modalBackdrop, modalTitle, modalBody) {
   return { openModal, closeModal };
 }
 
-export function uploadFileWithProgress(url, formData, token, onProgress) {
+export function uploadFileWithProgress(url, formData, token, onProgress, options = {}) {
+  const signal = options && options.signal ? options.signal : null;
+  if (signal && signal.aborted) {
+    return Promise.reject(new Error('Загрузка файла отменена'));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {}
+    };
+    const cleanupAbort = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
     xhr.open('POST', url, true);
     xhr.withCredentials = true;
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -238,6 +275,7 @@ export function uploadFileWithProgress(url, formData, token, onProgress) {
     }
 
     xhr.onload = () => {
+      cleanupAbort();
       let data;
       try {
         data = JSON.parse(xhr.responseText);
@@ -256,8 +294,14 @@ export function uploadFileWithProgress(url, formData, token, onProgress) {
       reject(err);
     };
 
-    xhr.onerror = () => reject(new Error('Сетевая ошибка при загрузке файла'));
-    xhr.onabort = () => reject(new Error('Загрузка файла отменена'));
+    xhr.onerror = () => {
+      cleanupAbort();
+      reject(new Error('Сетевая ошибка при загрузке файла'));
+    };
+    xhr.onabort = () => {
+      cleanupAbort();
+      reject(new Error('Загрузка файла отменена'));
+    };
     xhr.send(formData);
   });
 }

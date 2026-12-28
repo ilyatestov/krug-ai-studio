@@ -161,6 +161,15 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^(\d+)\s+(чат|чата|чатов)$/);
   if (m) return `${m[1]} ${Number(m[1]) === 1 ? 'chat' : 'chats'}`;
 
+  m = trimmed.match(/^База знаний\s*·\s*([\s\S]+)$/);
+  if (m) return `Knowledge base · ${m[1]}`;
+
+  m = trimmed.match(/^Пространство:\s*([\s\S]+)$/);
+  if (m) return `Workspace: ${m[1]}`;
+
+  m = trimmed.match(/^Найдено:\s*(\d+)$/);
+  if (m) return `Found: ${m[1]}`;
+
   m = trimmed.match(/^Точно\s+(.+)\?$/);
   if (m) {
     const verb = RU_TO_EN[m[1]] || m[1];

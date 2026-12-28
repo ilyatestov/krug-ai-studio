@@ -29,6 +29,12 @@
 7. **Этап 15 (полное покрытие `RU`/`EN` по всем рабочим модулям и модалкам, по сверке с `GPT_HANDOFF.md`)**:
    - Проверен актуальный `ilyatestov/krug/main/GPT_HANDOFF.md`: GPT ведёт `PR #121` (ACL скачивания файлов / `Issue #113`), `PR #122` (документация) и пофайловое ревью этапов 4–7; `src/**`, миграции, `docs/**` и `android/**` не тронуты.
    - Закрыты все оставшиеся непереведённые строки в `i18n-dict.js` (`379L`) и `i18n-dict-modals.js` (`559L`, **860** уникальных ключей, `0` дублей): лента, действия с сообщениями, опросы, голосовой плеер, PWA/офлайн/realtime, профиль/2FA/Push/биометрия, пространства, Wiki, приглашения, E2EE, организации, боты/вебхуки, AI и админка + динамические шаблоны (`Скорость воспроизведения: ...`, `Файл: ...`, `Поставить 👍`, склонения `участник`/`чат`). Тесты `tests/i18n.test.ts` (**5/5**).
+8. **Этап 16 (защита от асинхронных гонок и очистка ресурсов в модалках Wiki / Задач / Тредов, без правок `src/**` и `sw.js`)**:
+   - `frontend/modals/wiki-modals.js` (`574L`): добавлены `requestSeq`, `closed` и `onCleanup` — быстрое переключение пространств, поиск или поздний 403 при экспорте больше не перезаписывают свежие данные или закрытое окно; плюс i18n-шаблоны `База знаний · ...` / `Пространство: ...` в `i18n.js`.
+   - `frontend/modals/task-modals.js` (`535L`) и `frontend/modals/thread-modals.js` (`239L`): `refreshSeq`, отмена `focusTimer` и очистка `state.activeTasks` / `state.activeThread` в `onCleanup`. Поведенческий тест **#42**.
+9. **Этап 17 (реальная отмена загрузки файлов + защита от гонок и счётчик в поиске по чату, без правок `src/**` и `sw.js`)**:
+   - `frontend/ui.js` (`437L`), `frontend/composer.js` (`573L`), `frontend/index.html`, `frontend/state.js` (`323L`), `frontend/styles.css`: поддержка `AbortSignal` в `uploadFileWithProgress` (с `cleanupAbort`), кнопка отмены `#uploadCancelBtn` в `#uploadProgressWrap`, `activeUploadAbort` и очистка `uploadHideTimer` от гонок.
+   - В `bindChatSearchEvents` добавлены `searchSeq` + проверка `chatId` против устаревших ответов и живой счётчик `#searchResultCount` (`Найдено: N` / `Found: N`) + переводы в `i18n.js` / `i18n-dict.js`. Поведенческий тест **#43**.
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -63,7 +69,7 @@
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
 - **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS.
 - **Мелочь на потом**: CSS-переменная `--me-bg` объявлена в `styles.css`, но везде используется `--me-bg-grad` (оставил без правок до ревью).
-- **Тесты и сборка**: `npm test` **`243/243`** (`63` suites, `0` fail), `tests/ux_ui_audit_fixes.test.ts` **`41/41`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные.
+- **Тесты и сборка**: `npm test` **`245/245`** (`63` suites, `0` fail), `tests/ux_ui_audit_fixes.test.ts` **`43/43`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные.
 
 ## 4. Следующие шаги
 

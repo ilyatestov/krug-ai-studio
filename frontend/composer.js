@@ -185,33 +185,40 @@ export function createComposerController({
     actions.loadChats();
   }
 
+  let activeUploadAbort = null;
+  let uploadHideTimer = null;
+
   async function uploadAndSendFile(file, opts = {}) {
     if (!file || !state.currentChatId) return;
     if (!canWriteInCurrentChat()) {
       showToast('В канале могут публиковать только администраторы');
       return;
     }
+    if (uploadHideTimer) { clearTimeout(uploadHideTimer); uploadHideTimer = null; }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    activeUploadAbort = controller;
     const fd = new FormData();
     fd.append('upload', file);
     dom.uploadProgressWrap.style.display = 'flex';
     dom.uploadProgressBar.style.width = '0%';
     dom.uploadProgressLabel.textContent = `${file.name}: 0%`;
+    if (dom.uploadCancelBtn) dom.uploadCancelBtn.disabled = false;
     try {
       const uploaded = await uploadFileWithProgress(
         `/files/upload?chat_id=${state.currentChatId}`,
         fd,
         getToken(),
         (pct) => {
-          dom.uploadProgressBar.style.width = `${pct}%`;
-          dom.uploadProgressLabel.textContent = `${file.name}: ${pct}%`;
-        }
+          if (activeUploadAbort === controller) {
+            dom.uploadProgressBar.style.width = `${pct}%`;
+            dom.uploadProgressLabel.textContent = `${file.name}: ${pct}%`;
+          }
+        },
+        controller ? { signal: controller.signal } : {}
       );
+      if (controller && controller.signal.aborted) return;
       const isVoice = opts.msgType === 'voice';
-      const msgType = isVoice
-        ? 'voice'
-        : uploaded.mime_type && uploaded.mime_type.startsWith('image/')
-          ? 'media'
-          : 'file';
+      const msgType = isVoice ? 'voice' : uploaded.mime_type && uploaded.mime_type.startsWith('image/') ? 'media' : 'file';
       const caption = opts.caption ? String(opts.caption).trim() : '';
       await sendPayload({
         body: isVoice ? '🎤 Голосовое сообщение' : caption || `Файл: ${uploaded.filename}`,
@@ -222,10 +229,17 @@ export function createComposerController({
     } catch (err) {
       showToast(err.message);
     } finally {
-      setTimeout(() => {
-        dom.uploadProgressWrap.style.display = 'none';
-        dom.uploadProgressBar.style.width = '0%';
-      }, 350);
+      if (activeUploadAbort === controller) {
+        activeUploadAbort = null;
+        if (dom.uploadCancelBtn) dom.uploadCancelBtn.disabled = true;
+        uploadHideTimer = setTimeout(() => {
+          uploadHideTimer = null;
+          if (!activeUploadAbort) {
+            dom.uploadProgressWrap.style.display = 'none';
+            dom.uploadProgressBar.style.width = '0%';
+          }
+        }, 350);
+      }
     }
   }
 
@@ -470,6 +484,14 @@ export function createComposerController({
       if (!state.currentChatId) return;
       dom.fileInput.click();
     });
+    if (dom.uploadCancelBtn) {
+      dom.uploadCancelBtn.addEventListener('click', () => {
+        if (activeUploadAbort) {
+          dom.uploadCancelBtn.disabled = true;
+          activeUploadAbort.abort();
+        }
+      });
+    }
 
     if (dom.pollBtn) {
       dom.pollBtn.addEventListener('click', () => {

@@ -35,7 +35,7 @@ export async function openChatTasksModal({
     if (globalThis.localStorage?.getItem('krug_tasks_view') === 'kanban') viewMode = 'kanban';
   } catch {}
 
-  openModal('Задачи и чек-лист чата', (body) => {
+  openModal('Задачи и чек-лист чата', (body, onCleanup) => {
     const view = document.createElement('div');
     view.className = 'tasks-view';
 
@@ -499,12 +499,15 @@ export async function openChatTasksModal({
       }
     });
 
+    let refreshSeq = 0;
     const refresh = async () => {
       if (!view.isConnected) return;
+      const seq = ++refreshSeq;
       try {
         const latest = await api(`/chats/${chatId}/tasks`);
+        if (seq !== refreshSeq || !view.isConnected) return;
         tasks = Array.isArray(latest?.tasks) ? latest.tasks : [];
-        if (view.isConnected) renderList();
+        renderList();
       } catch {}
     };
 
@@ -518,8 +521,15 @@ export async function openChatTasksModal({
       refresh,
     };
 
-    setTimeout(() => {
+    const focusTimer = setTimeout(() => {
       if (view.isConnected) titleInput.focus();
     }, 30);
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => {
+        refreshSeq += 1;
+        clearTimeout(focusTimer);
+        if (state.activeTasks?.chatId === chatId) state.activeTasks = null;
+      });
+    }
   });
 }

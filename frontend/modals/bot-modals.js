@@ -17,7 +17,11 @@ function mkBotField(id, labelText, placeholder) {
 
 export async function openWebhookDeliveriesModal({ api, formatTime, openModal, showToast }) {
   let statusFilter = 'all';
-  openModal('Журнал доставок вебхуков', (body) => {
+  openModal('Журнал доставок вебхуков', (body, onCleanup) => {
+    let closed = false;
+    let requestSeq = 0;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; requestSeq += 1; });
+
     const stack = document.createElement('div');
     stack.className = 'stack';
     const filterRow = document.createElement('div');
@@ -26,6 +30,8 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
     listWrap.className = 'stack';
 
     const renderList = async () => {
+      if (closed) return;
+      const seq = ++requestSeq;
       listWrap.innerHTML = '';
       const loading = document.createElement('div');
       loading.className = 'card-item muted-text';
@@ -33,6 +39,7 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
       listWrap.appendChild(loading);
       try {
         const data = await api(`/webhooks/deliveries?status=${encodeURIComponent(statusFilter)}&limit=50`);
+        if (closed || seq !== requestSeq) return;
         const items = data.deliveries || [];
         listWrap.innerHTML = '';
         if (items.length === 0) {
@@ -66,8 +73,9 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
               try {
                 const res = await api(`/webhooks/${d.webhook_id}/deliveries/${d.id}/retry`, { method: 'POST' });
                 showToast(res.delivery?.ok ? 'Доставка повторена успешно' : `Повтор не удался: ${res.delivery?.error || 'ошибка'}`);
-                await renderList();
+                if (!closed) await renderList();
               } catch (err) {
+                if (closed) return;
                 showToast(err?.message || 'Не удалось повторить доставку');
                 retryBtn.disabled = false;
               }
@@ -77,6 +85,7 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
           listWrap.appendChild(row);
         }
       } catch (err) {
+        if (closed || seq !== requestSeq) return;
         listWrap.innerHTML = '';
         const errCard = document.createElement('div');
         errCard.className = 'card-item stack';

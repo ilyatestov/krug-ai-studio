@@ -40,11 +40,16 @@ export async function openOrganizationsModal({
     return;
   }
 
-  openModal('Организации (тенант-изоляция)', (body) => {
+  openModal('Организации (тенант-изоляция)', (body, onCleanup) => {
     const root = document.createElement('div');
     root.className = 'stack';
+    let closed = false;
+    let detailSeq = 0;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; detailSeq += 1; });
 
     const renderList = () => {
+      if (closed) return;
+      detailSeq += 1;
       root.innerHTML = '';
 
       if (orgs.length === 0) {
@@ -72,14 +77,17 @@ export async function openOrganizationsModal({
           openBtn.className = 'secondary sm';
           openBtn.textContent = 'Открыть';
           openBtn.addEventListener('click', async () => {
-            if (openBtn.disabled) return;
+            if (openBtn.disabled || closed) return;
             openBtn.disabled = true;
+            const reqSeq = ++detailSeq;
             try {
               const det = await api(`/orgs/${o.id}`);
+              if (closed || reqSeq !== detailSeq) return;
               selectedOrg = det?.organization || null;
-              if (selectedOrg) renderDetail();
+              if (selectedOrg) void renderDetail();
               else openBtn.disabled = false;
             } catch (err) {
+              if (closed || reqSeq !== detailSeq) return;
               showToast(err?.message || 'Не удалось открыть организацию');
               openBtn.disabled = false;
             }
@@ -140,9 +148,11 @@ export async function openOrganizationsModal({
             }),
           });
           await loadOrgs();
+          if (closed) return;
           showToast('Организация создана');
           renderList();
         } catch (err) {
+          if (closed) return;
           showToast(err?.message || 'Ошибка создания организации');
           createBtn.disabled = false;
         }
@@ -172,10 +182,12 @@ export async function openOrganizationsModal({
     };
 
     const renderDetail = async () => {
+      if (closed) return;
       if (!selectedOrg) {
         renderList();
         return;
       }
+      const seq = ++detailSeq;
       const org = selectedOrg;
       const canManage = org.my_role === 'owner' || org.my_role === 'admin';
       const isOwner = org.my_role === 'owner';
@@ -190,12 +202,15 @@ export async function openOrganizationsModal({
       backBtn.className = 'secondary sm';
       backBtn.textContent = '← Список';
       backBtn.addEventListener('click', async () => {
-        if (backBtn.disabled) return;
+        if (backBtn.disabled || closed) return;
         backBtn.disabled = true;
+        const reqSeq = ++detailSeq;
         try {
           await loadOrgs();
+          if (closed || reqSeq !== detailSeq) return;
           renderList();
         } catch (err) {
+          if (closed || reqSeq !== detailSeq) return;
           showToast(err?.message || 'Не удалось загрузить организации');
           backBtn.disabled = false;
         }
@@ -384,6 +399,7 @@ export async function openOrganizationsModal({
       if (canManage) {
         try {
           const wsListRes = await api('/workspaces');
+          if (closed || seq !== detailSeq) return;
           const allWs = Array.isArray(wsListRes?.workspaces) ? wsListRes.workspaces : [];
           const linkedIds = new Set(workspaces.map((w) => Number(w.id)));
           const availableWs = allWs.filter((w) => !linkedIds.has(Number(w.id)));
@@ -429,6 +445,7 @@ export async function openOrganizationsModal({
 
       try {
         const auditRes = await api(`/orgs/${org.id}/audit?limit=15`);
+        if (closed || seq !== detailSeq) return;
         const entries = auditRes?.entries || [];
         const audTitle = Object.assign(document.createElement('div'), {
           className: 'modal-section-heading',
@@ -448,9 +465,11 @@ export async function openOrganizationsModal({
           root.appendChild(row);
         }
       } catch {
+        if (closed || seq !== detailSeq) return;
         // Non-admins do not see org audit
       }
 
+      if (closed || seq !== detailSeq) return;
       if (isOwner) {
         const candidates = members.filter((m) => Number(m.user_id) !== Number(org.owner_id));
         if (candidates.length > 0) {
@@ -514,6 +533,7 @@ export async function openOrganizationsModal({
           try {
             await api(`/orgs/${org.id}`, { method: 'DELETE' });
             showToast('Организация удалена');
+            if (closed) return true;
             closeModal();
             openOrganizationsModal({ api, formatTime, openModal, closeModal, showToast });
             return true;

@@ -35,7 +35,9 @@ export async function openE2eeModal({
     return;
   }
 
-  openModal('Сквозное шифрование (E2EE)', (body) => {
+  openModal('Сквозное шифрование (E2EE)', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
 
@@ -56,9 +58,11 @@ export async function openE2eeModal({
         try {
           await api(`/e2ee/chats/${currentChatId}/enable`, { method: 'POST' });
           showToast('Режим E2EE включён');
+          if (closed) return;
           closeModal();
           openE2eeModal({ currentChatId, currentUser, api, openModal, closeModal, showToast });
         } catch (err) {
+          if (closed) return;
           showToast(err?.message || 'Не удалось включить E2EE');
           enableBtn.disabled = false;
         }
@@ -91,9 +95,11 @@ export async function openE2eeModal({
           fingerprint: res.device.fingerprint,
         });
         showToast('Публичный ключ устройства зарегистрирован');
+        if (closed) return;
         closeModal();
         openE2eeModal({ currentChatId, currentUser, api, openModal, closeModal, showToast });
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Не удалось зарегистрировать ключ');
         regBtn.disabled = false;
       }
@@ -161,6 +167,7 @@ export async function openE2eeModal({
         const phrase = generateRecoveryPhrase(12);
         const enc = await encryptPrivateKeyBackup(keys.privateJwk, phrase);
         await api('/e2ee/recovery-backup', { method: 'PUT', body: JSON.stringify(enc) });
+        if (closed) return;
         closeModal();
         openModal('Сохраните резервную фразу', (pBody) => {
           const pStack = document.createElement('div');
@@ -195,6 +202,7 @@ export async function openE2eeModal({
           pBody.appendChild(pStack);
         });
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Не удалось сохранить копию');
         createBackupBtn.disabled = false;
       }
@@ -238,11 +246,12 @@ export async function openE2eeModal({
           publicJwk: { kty: privJwk.kty, crv: privJwk.crv, x: privJwk.x, y: privJwk.y },
         });
         showToast('Ключ успешно восстановлен в памяти браузера');
-        phraseInput.value = '';
+        if (!closed) phraseInput.value = '';
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Неверная фраза или повреждённая копия');
       } finally {
-        restoreBtn.disabled = false;
+        if (!closed) restoreBtn.disabled = false;
       }
     };
     restoreBtn.addEventListener('click', handleRestore);

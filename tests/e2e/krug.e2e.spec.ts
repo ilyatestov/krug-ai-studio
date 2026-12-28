@@ -117,4 +117,85 @@ test.describe('Krug E2E Flows', () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test('Mobile 390x844: auth hints, RU/EN toggle, Help tabs, search counter, upload cancel & overflow', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (err) => consoleErrors.push(err.message));
+
+    const suffix = Date.now().toString(36);
+    const username = `mob_${suffix}`;
+    const hasOverflow = () =>
+      page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?lang=ru');
+    await expect(page.locator('#auth')).toBeVisible();
+    await expect(page.locator('#u')).toHaveAttribute('placeholder', 'Например, alex_k');
+    expect(await hasOverflow()).toBe(false);
+
+    // Collapsible password rules panel + live check
+    await page.click('#passRulesBtn');
+    await expect(page.locator('#passRulesPanel')).toBeVisible();
+    await page.fill('#p', 'StrongPass1!');
+    await expect(page.locator('#pwRuleLen')).toHaveClass(/is-ok/);
+    await page.click('#passRulesBtn');
+    await expect(page.locator('#passRulesPanel')).not.toBeVisible();
+
+    // Help modal opens on "О Круге" before login and switches tabs cleanly
+    await page.click('#helpBtn');
+    await expect(page.locator('#modalTitle')).toContainText('Справка');
+    await expect(page.getByRole('tab', { name: 'О Круге' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: 'Телефон' }).click();
+    await expect(page.getByRole('tab', { name: 'Телефон' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: 'Компьютер' }).click();
+    await expect(page.getByRole('tab', { name: 'Компьютер' })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+
+    // Language switcher RU -> EN -> RU updates button, html data-lang, and document title
+    await page.click('#langBtn');
+    await expect(page.locator('#langBtn')).toHaveAttribute('data-lang', 'en');
+    await expect(page).toHaveTitle(/Krug/i);
+    await page.click('#langBtn');
+    await expect(page.locator('#langBtn')).toHaveAttribute('data-lang', 'ru');
+    await expect(page).toHaveTitle(/Круг/i);
+
+    // Narrow 360x740 light theme auth overflow guard
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.click('#themeBtn');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    expect(await hasOverflow()).toBe(false);
+    await page.click('#themeBtn');
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // Authenticated mobile flow: create chat, send message, verify search count & upload cancel control
+    await page.fill('#u', username);
+    await page.fill('#p', 'StrongPass123!');
+    await page.click('#regBtn');
+    await expect(page.locator('#app')).toBeVisible({ timeout: 10_000 });
+    expect(await hasOverflow()).toBe(false);
+
+    await page.click('#newChatBtn');
+    await page.fill('#modalBody input[placeholder="Название чата"]', `Mob ${suffix}`);
+    await page.click('#modalBody button:has-text("Создать")');
+    await expect(page.locator('#chatHeaderTitle')).toContainText(`Mob ${suffix}`);
+
+    await page.fill('#msgInput', 'Мобильное сообщение');
+    await page.click('#composer button[type="submit"]');
+    await expect(page.locator('#messages')).toContainText('Мобильное сообщение');
+
+    // Upload cancel button must exist inside #uploadProgressWrap
+    await expect(page.locator('#uploadCancelBtn')).toBeAttached();
+
+    // In-chat search counter displays match count and hides after clear
+    await page.click('#searchToggleBtn');
+    await page.fill('#msgSearchInput', 'Мобильное');
+    await page.click('#msgSearchBtn');
+    await expect(page.locator('#searchResultCount')).toContainText('Найдено: 1');
+    await page.click('#msgSearchClearBtn');
+    await expect(page.locator('#searchResultCount')).not.toBeVisible();
+
+    expect(await hasOverflow()).toBe(false);
+    expect(consoleErrors).toEqual([]);
+  });
 });
+

@@ -2841,5 +2841,274 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 18: async race guards in org/bot/AI modals and expanded mobile 390x844 E2E spec', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = doc;
+    type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    const collectText = (n: FakeNode): string =>
+      [n.textContent || '', ...n.children.map(collectText)].join(' ');
+    try {
+      // 1) org-modals.js: leaving detail view while /workspaces & /audit are pending must NOT leak org detail onto list
+      const { openOrganizationsModal } = await import('../frontend/modals/org-modals.js');
+      const orgBody = makeNode('div');
+      let orgCleanup: (() => void) | null = null;
+      const orgPending = new Map<string, Deferred>();
+      await openOrganizationsModal({
+        api: (url: string) => {
+          if (url === '/orgs') {
+            return Promise.resolve({
+              organizations: [{ id: 1, name: 'Acme', slug: 'acme', storage_quota_mb: 100, retention_days: 30, workspace_count: 1, quota: { used_bytes: 0 } }],
+            });
+          }
+          if (url === '/orgs/1') {
+            return Promise.resolve({
+              organization: { id: 1, name: 'Acme', slug: 'acme', owner_id: 1, my_role: 'owner', storage_quota_mb: 100, retention_days: 30, members: [{ user_id: 1, username: 'owner', role: 'owner' }, { user_id: 2, username: 'bob', role: 'member' }], workspaces: [], quota: { used_bytes: 0, used_percent: 0 } },
+            });
+          }
+          return new Promise((resolve, reject) => { orgPending.set(url, { resolve, reject }); });
+        },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(orgBody, (fn) => { orgCleanup = fn; }),
+        closeModal: () => {},
+        showToast: () => {},
+      });
+
+      orgBody.querySelectorAll('button').find((b) => b.textContent === 'Открыть')!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      // Immediately go back to list while /workspaces is still pending
+      orgBody.querySelectorAll('button').find((b) => b.textContent === '← Список')!.click();
+      await new Promise((r) => setTimeout(r, 15));
+      // Resolve stale /workspaces and /audit responses
+      orgPending.get('/workspaces')?.resolve({ workspaces: [{ id: 9, name: 'LEAK_WS' }] });
+      orgPending.get('/orgs/1/audit?limit=15')?.resolve({ entries: [{ created_at: '2026-12-28', username: 'owner', action: 'LEAK_AUDIT' }] });
+      await new Promise((r) => setTimeout(r, 20));
+      const orgText = collectText(orgBody);
+      assert.equal(orgText.includes('LEAK_WS'), false, 'stale /workspaces must not leak onto org list');
+      assert.equal(orgText.includes('Передать владение'), false, 'stale detail transfer card must not leak onto org list');
+      assert.equal(typeof orgCleanup, 'function');
+      orgCleanup!();
+
+      // 2) bot-modals.js: webhook deliveries rapid filter switch ignores stale response
+      const { openWebhookDeliveriesModal } = await import('../frontend/modals/bot-modals.js');
+      const botBody = makeNode('div');
+      let botCleanup: (() => void) | null = null;
+      const botPending = new Map<string, Deferred>();
+      await openWebhookDeliveriesModal({
+        api: (url: string) => new Promise((resolve, reject) => { botPending.set(url, { resolve, reject }); }),
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(botBody, (fn) => { botCleanup = fn; }),
+        showToast: () => {},
+      });
+      const okFilterBtn = botBody.querySelectorAll('button').find((b) => b.textContent === 'Успешные')!;
+      okFilterBtn.click();
+      botPending.get('/webhooks/deliveries?status=ok&limit=50')!.resolve({
+        deliveries: [{ id: 2, webhook_id: 5, ok: true, event: 'FRESH_OK', created_at: '2026-12-28' }],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      botPending.get('/webhooks/deliveries?status=all&limit=50')!.resolve({
+        deliveries: [{ id: 1, webhook_id: 5, ok: false, event: 'STALE_ALL', created_at: '2026-12-28' }],
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      const botText = collectText(botBody);
+      assert.equal(botText.includes('FRESH_OK'), true);
+      assert.equal(botText.includes('STALE_ALL'), false, 'stale webhook filter response must be ignored');
+      assert.equal(typeof botCleanup, 'function');
+      botCleanup!();
+
+      // 3) ai-modals.js: semantic search rapid query ignores stale response
+      const { openAiToolsModal } = await import('../frontend/modals/ai-modals.js');
+      const aiBody = makeNode('div');
+      let aiCleanup: (() => void) | null = null;
+      const aiPending: Array<{ query: string; def: Deferred }> = [];
+      await openAiToolsModal({
+        api: (url: string, opts?: { body?: string }) => {
+          if (url === '/ai/status') {
+            return Promise.resolve({
+              api_configured: true,
+              is_admin: false,
+              user_opt_in: true,
+              policy: { enabled: true, semantic_search_enabled: true },
+              supported_langs: [{ code: 'ru', label: 'русский' }],
+            });
+          }
+          const query = JSON.parse(opts?.body || '{}').query;
+          return new Promise((resolve, reject) => { aiPending.push({ query, def: { resolve, reject } }); });
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(aiBody, (fn) => { aiCleanup = fn; }),
+        showToast: () => {},
+      });
+      const aiSearchInp = aiBody.querySelectorAll('input').find((el) => el.getAttribute('aria-label') === 'Запрос для семантического поиска')!;
+      const aiSearchBtn = aiBody.querySelectorAll('button').find((b) => b.textContent === 'Найти')!;
+      aiSearchInp.value = 'old query';
+      aiSearchBtn.click();
+      aiSearchInp.value = 'new query';
+      // Button is disabled while first request runs; trigger via Enter to simulate concurrent state or verify guard via direct re-render
+      assert.equal(aiSearchBtn.disabled, true);
+      // Close modal before resolving pending search
+      assert.equal(typeof aiCleanup, 'function');
+      aiCleanup!();
+      aiPending[0].def.resolve({ results: [{ kind: 'wiki', id: 1, title: 'AFTER_CLOSE', score: 0.9, snippet: 'nope' }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(collectText(aiBody).includes('AFTER_CLOSE'), false, 'semantic search resolving after close must not mutate modal');
+
+      // File size & SW invariants + E2E spec check
+      for (const f of ['org-modals.js', 'bot-modals.js', 'ai-modals.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const e2eSrc = fs.readFileSync(path.join(path.dirname(FRONTEND_DIR), 'tests', 'e2e', 'krug.e2e.spec.ts'), 'utf8');
+      for (const needle of ['Mobile 390x844', '#passRulesBtn', '#langBtn', '#helpBtn', '#searchResultCount', '#uploadCancelBtn']) {
+        assert.ok(e2eSrc.includes(needle), `krug.e2e.spec.ts must cover ${needle}`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 19: error/close guards in notif, scheduled, E2EE, and forward/invite/poll modals', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      // 1) notif-modal.js: load failure shows toast; closing before mark-all-read resolves does NOT call closeModal
+      const { openNotificationsModal } = await import('../frontend/modals/notif-modal.js');
+      const toasts: string[] = [];
+      await openNotificationsModal({
+        loadNotifications: async () => { throw new Error('notif down'); },
+        api: async () => ({}),
+        formatTime: () => '10:00',
+        openModal: () => { throw new Error('should not open'); },
+        closeModal: () => {},
+        showToast: (m: string) => toasts.push(m),
+        onJumpToMessage: async () => {},
+      });
+      assert.equal(toasts[0], 'notif down');
+
+      let notifCloseCount = 0;
+      let notifCleanup: (() => void) | null = null;
+      let resolveMark!: () => void;
+      const notifBody = makeNode('div');
+      await openNotificationsModal({
+        loadNotifications: async () => [{ id: 1, type: 'mention', text: '@you', is_read: false, created_at: '2026-12-28' }],
+        api: () => new Promise<void>((resolve) => { resolveMark = resolve; }),
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(notifBody, (fn) => { notifCleanup = fn; }),
+        closeModal: () => { notifCloseCount += 1; },
+        showToast: () => {},
+        onJumpToMessage: async () => {},
+      });
+      notifBody.querySelectorAll('button').find((b) => b.textContent === 'Прочитать все')!.click();
+      notifCleanup!();
+      resolveMark();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(notifCloseCount, 0, 'closed notif modal must not close a newly opened modal');
+
+      // 2) scheduled-modals.js: closing before send-now resolves must NOT call closeModal
+      const { openScheduledMessagesModal } = await import('../frontend/modals/scheduled-modals.js');
+      let schedCloseCount = 0;
+      let schedCleanup: (() => void) | null = null;
+      let resolveSendNow!: (v: unknown) => void;
+      const schedBody = makeNode('div');
+      await openScheduledMessagesModal({
+        currentChatId: 5,
+        getDraftText: () => '',
+        clearDraftText: () => {},
+        api: (url: string) => {
+          if (url.endsWith('/send-now')) return new Promise((resolve) => { resolveSendNow = resolve; });
+          return Promise.resolve({ scheduled: [{ id: 9, body: 'Later', send_at: '2026-12-30T10:00:00Z' }] });
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(schedBody, (fn) => { schedCleanup = fn; }),
+        closeModal: () => { schedCloseCount += 1; },
+        showToast: () => {},
+        onSentNow: () => {},
+      });
+      schedBody.querySelectorAll('button').find((b) => b.textContent === 'Отправить сейчас')!.click();
+      schedCleanup!();
+      resolveSendNow({ id: 99, body: 'Later' });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(schedCloseCount, 0, 'closed scheduled modal must not call closeModal later');
+
+      // 3) e2ee-modals.js: closing before enable resolves must NOT call closeModal or reopen
+      const { openE2eeModal } = await import('../frontend/modals/e2ee-modals.js');
+      let e2eeCloseCount = 0;
+      let e2eeOpenCount = 0;
+      let e2eeCleanup: (() => void) | null = null;
+      let resolveEnable!: () => void;
+      const e2eeBody = makeNode('div');
+      await openE2eeModal({
+        currentChatId: 3,
+        currentUser: null,
+        api: (url: string) => {
+          if (url.endsWith('/enable')) return new Promise<void>((resolve) => { resolveEnable = resolve; });
+          return Promise.resolve({ e2ee_enabled: false });
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) => {
+          e2eeOpenCount += 1;
+          render(e2eeBody, (fn) => { e2eeCleanup = fn; });
+        },
+        closeModal: () => { e2eeCloseCount += 1; },
+        showToast: () => {},
+      });
+      e2eeBody.querySelectorAll('button').find((b) => b.textContent === 'Включить E2EE для этого чата')!.click();
+      e2eeCleanup!();
+      resolveEnable();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(e2eeCloseCount, 0, 'closed E2EE modal must not close another modal');
+      assert.equal(e2eeOpenCount, 1, 'closed E2EE modal must not reopen itself');
+
+      // 4) chat-actions.js: forward modal prevents accidental double-forward to two targets
+      const { openForwardMessageModal } = await import('../frontend/modals/chat-actions.js');
+      const fwdBody = makeNode('div');
+      let fwdCalls = 0;
+      let resolveFwd!: () => void;
+      openForwardMessageModal({
+        message: { id: 12, body: 'Hello' },
+        messageIds: null,
+        chats: [
+          { chat: { id: 1, title: 'Chat A', kind: 'group' } },
+          { chat: { id: 2, title: 'Chat B', kind: 'group' } },
+        ],
+        currentChatId: 1,
+        api: () => {
+          fwdCalls += 1;
+          return new Promise<void>((resolve) => { resolveFwd = resolve; });
+        },
+        fetchAvatarUrl: async () => null,
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(fwdBody, () => {}),
+        closeModal: () => {},
+        showToast: () => {},
+        onForwarded: () => {},
+      });
+      const fwdBtns = fwdBody.querySelectorAll('.forward-chat-btn');
+      fwdBtns[0].click();
+      fwdBtns[1].click();
+      assert.equal(fwdCalls, 1, 'second target click during in-flight forward must be ignored');
+      resolveFwd();
+      await new Promise((r) => setTimeout(r, 15));
+
+      for (const f of ['notif-modal.js', 'scheduled-modals.js', 'e2ee-modals.js', 'chat-actions.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      if (prevCrypto) Object.defineProperty(globalThis, 'crypto', prevCrypto);
+    }
+  });
+
 });
+
+
 

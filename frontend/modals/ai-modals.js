@@ -13,11 +13,19 @@ export async function openAiToolsModal({
     return;
   }
 
-  openModal('AI-функции (по явному согласию)', (body) => {
+  openModal('AI-функции (по явному согласию)', (body, onCleanup) => {
+    let closed = false;
+    let renderSeq = 0;
+    let searchSeq = 0;
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => { closed = true; renderSeq += 1; searchSeq += 1; });
+    }
     const root = document.createElement('div');
     root.className = 'stack';
 
     const render = () => {
+      if (closed) return;
+      const myRenderSeq = ++renderSeq;
       root.innerHTML = '';
       const policy = status.policy || {};
       const langs = Array.isArray(status.supported_langs) ? status.supported_langs : [];
@@ -153,12 +161,16 @@ export async function openAiToolsModal({
               method: 'POST',
               body: JSON.stringify(payload),
             });
+            if (closed || myRenderSeq !== renderSeq) return;
             sumOut.textContent = `${res.summary}\n\n(Проанализировано сообщений: ${res.message_count})`;
           } catch (err) {
+            if (closed || myRenderSeq !== renderSeq) return;
             sumOut.textContent = err?.message || 'Не удалось создать сводку';
           } finally {
-            dailyBtn.disabled = !canSummarize;
-            threadBtn.disabled = !canSummarize;
+            if (!closed && myRenderSeq === renderSeq) {
+              dailyBtn.disabled = !canSummarize;
+              threadBtn.disabled = !canSummarize;
+            }
           }
         };
 
@@ -199,6 +211,7 @@ export async function openAiToolsModal({
           searchInp.focus();
           return;
         }
+        const mySearchSeq = ++searchSeq;
         searchBtn.disabled = true;
         searchOut.innerHTML = '';
         const loading = document.createElement('div');
@@ -210,6 +223,7 @@ export async function openAiToolsModal({
             method: 'POST',
             body: JSON.stringify({ query: q, limit: 8 }),
           });
+          if (closed || myRenderSeq !== renderSeq || mySearchSeq !== searchSeq) return;
           searchOut.innerHTML = '';
           const items = Array.isArray(res?.results) ? res.results : [];
           if (items.length === 0) {
@@ -233,13 +247,16 @@ export async function openAiToolsModal({
             searchOut.appendChild(row);
           }
         } catch (err) {
+          if (closed || myRenderSeq !== renderSeq || mySearchSeq !== searchSeq) return;
           searchOut.innerHTML = '';
           const errEl = document.createElement('div');
           errEl.className = 'muted-text';
           errEl.textContent = err?.message || 'Ошибка семантического поиска';
           searchOut.appendChild(errEl);
         } finally {
-          searchBtn.disabled = !canSearch;
+          if (!closed && myRenderSeq === renderSeq && mySearchSeq === searchSeq) {
+            searchBtn.disabled = !canSearch;
+          }
         }
       };
       searchBtn.addEventListener('click', runSemanticSearch);
@@ -304,11 +321,13 @@ export async function openAiToolsModal({
         msgOut.textContent = 'Расшифровываю аудио…';
         try {
           const res = await api(`/ai/messages/${id}/transcribe`, { method: 'POST' });
+          if (closed || myRenderSeq !== renderSeq) return;
           msgOut.textContent = res.transcript || '';
         } catch (err) {
+          if (closed || myRenderSeq !== renderSeq) return;
           msgOut.textContent = err?.message || 'Не удалось расшифровать сообщение';
         } finally {
-          trnBtn.disabled = !canTranscribe;
+          if (!closed && myRenderSeq === renderSeq) trnBtn.disabled = !canTranscribe;
         }
       });
 
@@ -327,11 +346,13 @@ export async function openAiToolsModal({
             method: 'POST',
             body: JSON.stringify({ target_lang: langSel.value }),
           });
+          if (closed || myRenderSeq !== renderSeq) return;
           msgOut.textContent = res.translation || '';
         } catch (err) {
+          if (closed || myRenderSeq !== renderSeq) return;
           msgOut.textContent = err?.message || 'Не удалось перевести сообщение';
         } finally {
-          trBtn.disabled = !canTranslate;
+          if (!closed && myRenderSeq === renderSeq) trBtn.disabled = !canTranslate;
         }
       });
 

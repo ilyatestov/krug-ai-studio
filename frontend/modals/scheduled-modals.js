@@ -47,7 +47,9 @@ export async function openScheduledMessagesModal({
     return;
   }
 
-  openModal('Отложенные сообщения', (body) => {
+  openModal('Отложенные сообщения', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
 
@@ -123,7 +125,7 @@ export async function openScheduledMessagesModal({
           clearDraftText();
         }
         showToast(`Запланировано на ${formatScheduledTime(parsed.toISOString())}`);
-        if (stack.isConnected) {
+        if (!closed && stack.isConnected) {
           void openScheduledMessagesModal({
             currentChatId,
             getDraftText,
@@ -136,6 +138,7 @@ export async function openScheduledMessagesModal({
           });
         }
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Не удалось запланировать сообщение');
         submitBtn.disabled = false;
       }
@@ -179,11 +182,13 @@ export async function openScheduledMessagesModal({
             const msg = await api(`/chats/${currentChatId}/scheduled/${item.id}/send-now`, {
               method: 'POST',
             });
-            card.remove();
             if (typeof onSentNow === 'function' && msg) onSentNow(msg);
             showToast('Сообщение отправлено');
+            if (closed) return;
+            card.remove();
             closeModal();
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось отправить сообщение');
             sendNowBtn.disabled = false;
           }
@@ -195,6 +200,8 @@ export async function openScheduledMessagesModal({
         wireInlineConfirm(delBtn, 'Отменить', 'Точно отменить?', async () => {
           try {
             await api(`/chats/${currentChatId}/scheduled/${item.id}`, { method: 'DELETE' });
+            showToast('Отложенное сообщение отменено');
+            if (closed) return true;
             card.remove();
             const remaining = listWrap.querySelectorAll('.scheduled-item').length;
             listTitle.textContent = `Очередь (${remaining})`;
@@ -204,8 +211,8 @@ export async function openScheduledMessagesModal({
               empty.textContent = 'Пока нет отложенных сообщений в этом чате.';
               listWrap.appendChild(empty);
             }
-            showToast('Отложенное сообщение отменено');
           } catch (err) {
+            if (closed) return false;
             showToast(err?.message || 'Не удалось отменить сообщение');
             return false;
           }

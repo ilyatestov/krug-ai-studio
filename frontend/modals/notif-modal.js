@@ -7,10 +7,18 @@ export async function openNotificationsModal({
   showToast,
   onJumpToMessage,
 }) {
-  const items = await loadNotifications();
+  let items;
+  try {
+    items = await loadNotifications();
+  } catch (err) {
+    showToast(err?.message || 'Не удалось загрузить уведомления');
+    return;
+  }
   const typeLabel = (t) => (t === 'mention' ? 'Упоминание' : t === 'reply' ? 'Ответ' : 'Событие');
 
-  openModal('Уведомления', (body) => {
+  openModal('Уведомления', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const view = document.createElement('div');
     view.className = 'notif-modal-view';
 
@@ -41,9 +49,10 @@ export async function openNotificationsModal({
         markBtn.disabled = true;
         try {
           await api('/users/me/notifications/read', { method: 'POST' });
-          await loadNotifications();
-          closeModal();
+          await loadNotifications().catch(() => {});
+          if (!closed) closeModal();
         } catch (err) {
+          if (closed) return;
           markBtn.disabled = false;
           showToast(err?.message || 'Не удалось обновить уведомления');
         }
@@ -81,8 +90,9 @@ export async function openNotificationsModal({
               method: 'POST',
               body: JSON.stringify([n.id]),
             }).catch(() => {});
-            await loadNotifications();
+            await loadNotifications().catch(() => {});
           }
+          if (closed) return;
           closeModal();
           await onJumpToMessage(n.chat_id, n.message_id);
         });

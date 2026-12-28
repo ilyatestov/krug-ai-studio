@@ -22,7 +22,10 @@ export function openForwardMessageModal({
     .slice()
     .sort((a, b) => Number(isSavedTarget(b)) - Number(isSavedTarget(a)));
 
-  openModal(bulkIds ? `Переслать сообщений: ${bulkIds.length}` : 'Переслать сообщение', (body) => {
+  openModal(bulkIds ? `Переслать сообщений: ${bulkIds.length}` : 'Переслать сообщение', (body, onCleanup) => {
+    let closed = false;
+    let forwarding = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
     const preview = document.createElement('div');
@@ -64,6 +67,8 @@ export function openForwardMessageModal({
           btn.appendChild(hint);
         }
         btn.addEventListener('click', async () => {
+          if (forwarding || closed) return;
+          forwarding = true;
           btn.disabled = true;
           try {
             if (bulkIds) {
@@ -77,10 +82,12 @@ export function openForwardMessageModal({
                 body: JSON.stringify({ target_chat_id: c.id }),
               });
             }
-            closeModal();
             showToast(`Переслано в «${c.title || '#' + c.id}»`);
+            if (!closed) closeModal();
             onForwarded(c.id);
           } catch (err) {
+            forwarding = false;
+            if (closed) return;
             btn.disabled = false;
             showToast(err?.message || 'Не удалось переслать сообщение');
           }
@@ -110,7 +117,9 @@ export function openInviteJoinModal({
       : chat.kind === 'topic'
         ? 'Тематический чат'
         : 'Групповой чат';
-  openModal('Приглашение в чат', (body) => {
+  openModal('Приглашение в чат', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
 
@@ -153,10 +162,11 @@ export function openInviteJoinModal({
           method: 'POST',
           body: JSON.stringify({}),
         });
-        closeModal();
+        if (!closed) closeModal();
         showToast(`Вы присоединились к «${chat.title || '#' + chat.id}»`);
         await onJoined(res?.chat?.id || chat.id);
       } catch (err) {
+        if (closed) return;
         joinBtn.disabled = false;
         showToast(err?.message || 'Не удалось вступить в чат');
       }
@@ -182,7 +192,9 @@ export function openCreatePollModal({
   onCreated,
 }) {
   if (!currentChatId) return;
-  openModal('Новый опрос', (body) => {
+  openModal('Новый опрос', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
 
@@ -306,14 +318,14 @@ export function openCreatePollModal({
             allows_multiple: multiChk.checked,
           }),
         });
-        closeModal();
+        if (!closed) closeModal();
         if (onCreated && res) {
           onCreated(res.id ? res : res.message);
         }
       } catch (err) {
-        errBox.textContent = err?.message || 'Не удалось создать опрос';
+        if (!closed) errBox.textContent = err?.message || 'Не удалось создать опрос';
       } finally {
-        createBtn.disabled = false;
+        if (!closed) createBtn.disabled = false;
       }
     });
 

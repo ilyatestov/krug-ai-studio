@@ -21,13 +21,14 @@
 - **`public/assets/aistudio/`** (5 неиспользуемых приложенных скриншотов) — удалены (**`-4.79 MB`**, 0 ссылок в проекте).
 - **`.playwright-cli/verify.js`** — удалён временный скрипт проверки (**`-11 KB`**).
 - **`tasks/task_22_*.md` … `tasks/task_29_*.md`** — удалены 8 устаревших брифов завершённых задач (**`-13 KB`**, 0 ссылок; **`tasks/REPORT.md` сохранён**, его проверяет `tests/block12.test.ts`).
+- **`krug-android-audit-bundle.zip` (`39 KB`) и `krug-android-audit.patch` (`77 KB`)** — удалены по подтверждению пользователя (**`-116.7 KB`**, устаревшие архивы старого Android-аудита; `android/ANDROID_AUDIT.md` оставлен без правок).
+- **`.playwright-cli/`** — добавлен в `.gitignore`, чтобы временные скрипты браузерной проверки больше не попадали в GitHub Sync.
 - **`AI_STUDIO_HANDOFF.md`** — сжат с **`1043` строк (`166 KB`)** до компактного формата.
 - **`frontend/UX_UI_AUDIT.md`** — сжат с **`551` строки (`106 KB`)** до краткой таблицы и бэклога.
 
 ### Что оставлено намеренно (используется тестами или ревью)
 - `frontend/DESIGN_SYSTEM.md` (`83` строки) — проверяется тестом `tests/ux_ui_audit_fixes.test.ts` (#34).
 - `tasks/REPORT.md`, `README.md`, `docs/for_users/README.md`, `docs/for_admins/README.md`, `docs/INSTALL.md`, `docs/ARCHITECTURE_AND_RECOMMENDATIONS.md`, `docs/openapi.yaml` — проверяются `tests/block12.test.ts`.
-- **`krug-android-audit-bundle.zip` (`39 KB`) и `krug-android-audit.patch` (`77 KB`)** — **не удалены**, так как `android/ANDROID_AUDIT.md` ссылается на них. **Предлагаю удалить после подтверждения пользователя/GPT**, что Android-патч уже перенесён в `ilyatestov/krug`.
 - `bun.lock` (`60 KB`) — в `.gitignore` (проверяется `tests/block12.test.ts`).
 
 ### Предложение для GPT (`ilyatestov/krug`)
@@ -65,8 +66,7 @@
 4. **Очистка в canonical repo**: сжать `GPT_HANDOFF.md` и убрать устаревшие артефакты/дубли, синхронизировав единый короткий backlog.
 
 ### C. Решения пользователя / совместные
-1. Подтвердить удаление **`krug-android-audit-bundle.zip`** и **`krug-android-audit.patch`** из корня `krug-ai-studio` (если Android-патч уже принят в `ilyatestov/krug`).
-2. Задать следующий приоритет после закрытия PR #109 / Issue #110 (поиск по чату, `@упоминания`, E2E mobile CI или опциональные AI-фичи из `KRUG_ROADMAP.md`).
+1. Задать следующий приоритет после закрытия PR #109 / Issue #110 (поиск по чату, `@упоминания`, E2E mobile CI или опциональные AI-фичи из `KRUG_ROADMAP.md`).
 
 ## 5. Границы ответственности
 - **AI Studio**: только `frontend/**`, frontend-тесты, `frontend/DESIGN_SYSTEM.md`, `frontend/UX_UI_AUDIT.md`, `AI_STUDIO_HANDOFF.md`. Лимит: `frontend/**/*.js <= 580` строк.

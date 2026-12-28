@@ -148,7 +148,8 @@ export async function openBotsCatalogModal({
         card.className = 'card-item stack';
         const head = document.createElement('div');
         head.className = 'row row-between';
-        const name = document.createElement('b');
+        const name = document.createElement('div');
+        name.className = 'card-item-title';
         name.textContent = `${b.name} (@${b.slug})${b.is_active ? '' : ' [выкл]'}`;
         head.appendChild(name);
 

@@ -1,3 +1,48 @@
+## 0X. Этап 9 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`, `sw.js` → `krug-shell-v55`)
+
+- **Контекст**: проведён живой визуальный аудит авторизованного рабочего пространства (`1440×900` dark/light, `768×1024` dark, `390×844` dark с перепиской) и исправлены 4 реальных мобильных дефекта (`UX_UI_AUDIT.md §23`).
+- **Границы соблюдены**: изменены только `frontend/index.html`, `frontend/styles.css`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md` и `AI_STUDIO_HANDOFF.md`. `frontend/sw.js` остаётся на **`krug-shell-v55`**. `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что исправлено
+- **Аккуратные мобильные пилюли реакций (`.reaction-chip`)**: убрана громоздкая форма `44×44px` на `<= 720px` → **`34×49px`** (`padding: 0.2rem 0.65rem; display: inline-flex; line-height: 1;`).
+- **Полное название `#notifBtn` на мобильных**: на `<= 720px` в широком 2-колоночном `#sidebarNav` отображается **`Уведомления`** (`.notif-label-full`), на узком планшете — компактное **`Уведомл.`** (`.notif-label-short`).
+- **Воздух сверху в мобильном `#chatHeader`**: `padding: 0.42rem 0.55rem 0.24rem;` (`hdrH: 87px`, `hdrPadTop: 6.72px`).
+- **Симметричные колонки `.auth-footer` (`<= 720px`)**: `repeat(2, minmax(0, 1fr))` (`max-width: 340px;`) → ровные колонки **`152px 152px`**.
+
+### Проверки (реальные запуски)
+- `tests/ux_ui_audit_fixes.test.ts`: добавлен тест **#38** (`38/38` pass).
+- `npm test`: **`235 / 235` pass** (`62` suites, `0` fail, `0` skipped).
+- `compile_applet` и `lint_applet` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- Headless Chromium (`playwright-cli`, временный `.playwright-cli/` удалён):
+  - **12/12 проверок переполнения** → **`overflowCount: 0`**.
+  - Визуально подтверждены `s9_fixed_auth_390.png` (`152px 152px`), `s9_fixed_list_390.png` (`Уведомления`), `s9_fixed_chat_390.png` (`34×49px` реакции, `87px` шапка).
+
+---
+
+## 0W. Этап 8 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`, `sw.js` → `krug-shell-v55`)
+
+- **Контекст**: выполнена завершающая чистка оставшихся `createElement('b')` и статических inline-стилей (`UX_UI_AUDIT.md §22`).
+- **Границы соблюдены**: изменены только `frontend/styles.css`, `frontend/modals/org-modals.js`, `frontend/modals/bot-modals.js`, `frontend/modals/ai-modals.js`, `frontend/modals/user-modals.js`, `frontend/message-item.js`, `frontend/ui.js`, `tests/ux_ui_audit_fixes.test.ts`, `frontend/UX_UI_AUDIT.md` и `AI_STUDIO_HANDOFF.md`. `frontend/sw.js` остаётся на **`krug-shell-v55`** (поднят в Этапе 7). `src/**`, SQL, миграции, backend ACL, API-контракты, `android/**` и `ilyatestov/krug` **не тронуты**.
+
+### Что изменено
+- **Единый класс заголовков карточек `.card-item-title` (`frontend/styles.css`)**:
+  - `frontend/modals/org-modals.js` (`532` строки): `4` карточки переведены на `.card-item-title`, `'Передать владение организацией'` — на `.modal-section-heading`.
+  - `frontend/modals/bot-modals.js` (`323` строки) и `frontend/modals/ai-modals.js` (`346` строк): последние `<b>` в карточках ботов и AI-поиска переведены на `.card-item-title`.
+- **Вынос последних статических inline-стилей**:
+  - `frontend/modals/user-modals.js` (`559` строк) → `.profile-bio-value`.
+  - `frontend/message-item.js` (`566` строк) → `.msg-edit-save-btn`.
+  - `frontend/ui.js` (`392` строки) → `.preview-media-audio`.
+
+### Проверки (реальные запуски)
+- `tests/ux_ui_audit_fixes.test.ts`: добавлен тест **#37** (`37/37` pass).
+- `npm test`: **`234 / 234` pass** (`62` suites, `0` fail, `0` skipped).
+- `compile_applet` и `lint_applet` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- Headless Chromium (`playwright-cli`, мок API + заглушка WebSocket, временный `.playwright-cli/` удалён):
+  - **12/12 проверок переполнения** → **`overflowCount: 0`**, **`errors: []`**.
+  - Визуально проверены `Организации` (`orgCheck: { titles: 1, ov: false }`) и `Каталог ботов` (`botCheck: { titles: 1, ov: false }`).
+
+---
+
 ## 0V. Этап 7 завершён (`2026-12-27 UTC`, `READY_FOR_REVIEW`, `sw.js` → `krug-shell-v55`)
 
 - **Контекст**: по явному запросу пользователя выполнен релизный bump `frontend/sw.js` (`krug-shell-v54` → **`krug-shell-v55`**) и следующий срез UX/UI-унификации (`UX_UI_AUDIT.md §21`).

@@ -505,5 +505,47 @@
   - Матрица переполнения (**12 проверок**): `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → **`overflowCount: 0`**, **`errors: []`**.
   - Визуально проверены `Панель администратора` (`count: 6`, `uppercase`, `12.16px`, `ov: false`), `Сквозное шифрование (E2EE)`, `Активный звонок` (бирюзовый бейдж `'В звонке'`) и `Поиск и быстрый переход` (`quickJump: { list: true, main: 2 }`).
 
+---
+
+## 22. Этап 8 — Завершающая унификация заголовков карточек (Org / Bot / AI) и вынос последних статических inline-стилей (`2026-12-27`, `sw.js` остаётся `krug-shell-v55`)
+
+- **Выполнены финальные чистки дизайн-системы** (`frontend/sw.js` сохранён на `krug-shell-v55`):
+  1. **Единые заголовки карточек и секций**:
+     - В `frontend/styles.css` добавлен переиспользуемый класс `.card-item-title` (`0.92rem`, `700`, `var(--text)`, `overflow-wrap: anywhere`).
+     - `frontend/modals/org-modals.js` (`532` строки): все `5` голых `<b>` заменены на `.card-item-title` (`4` карточки: организация, заголовок детали, участник, пространство) и `.modal-section-heading` (`'Передать владение организацией'`).
+     - `frontend/modals/bot-modals.js` (`323` строки) и `frontend/modals/ai-modals.js` (`346` строк): последние `<b>` в карточках ботов и результатов семантического поиска переведены на `.card-item-title`.
+  2. **Вынос последних статических `.style.*`**:
+     - `frontend/modals/user-modals.js` (`559` строк): `bioVal.style.marginTop` → `.profile-bio-value`.
+     - `frontend/message-item.js` (`566` строк): `save.style.marginTop` → `.msg-edit-save-btn`.
+     - `frontend/ui.js` (`392` строки): `audio.style.width` → `.preview-media-audio`.
+     - *(Во всём `frontend/` не осталось нецелевых `createElement('b')`, кроме стилизованных через CSS `.ws-section* > b` в `workspace-modals.js`, и статических inline-отступов/ширин.)*
+- **Тесты и сборка**:
+  - Добавлен регрессионный тест **#37** в `tests/ux_ui_audit_fixes.test.ts`.
+  - `npm test`: **`234 / 234` pass** (`62` suites, `0` fail, `0` skipped).
+  - `npm run build` и `npm run lint` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- **Визуальная QA-проверка (headless Chromium, `playwright-cli`, временный `.playwright-cli/` удалён)**:
+  - Матрица переполнения (**12 проверок**): `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → **`overflowCount: 0`**, **`errors: []`**.
+  - Визуально проверены `Организации (тенант-изоляция)` (`orgCheck: { titles: 1, ov: false }`) и `Каталог ботов и slash-команды` (`botCheck: { titles: 1, ov: false }`).
+
+---
+
+## 23. Этап 9 — Живой аудит рабочего пространства (`1440` / `768` / `390`) и 4 мобильных улучшения (`2026-12-27`, `sw.js` остаётся `krug-shell-v55`)
+
+- **Проведён полный живой прогон** авторизованного интерфейса в headless Chromium (`1440×900` dark/light с открытыми `#appRail`, `#sidebar`, `#main` и `#chatInfoRail` `268px`, `768×1024` dark, `390×844` dark с перепиской и экраном входа).
+- **Найдено и исправлено 4 реальных визуальных дефекта** (`frontend/sw.js` сохранён на `krug-shell-v55`):
+  1. **Мобильные реакции (`.reaction-chip`)**: ранее на `<= 720px` стояли `min-height: 44px; min-width: 44px;`, из-за чего `👍 2` / `✅ 1` раздувались в крупные круги. Переведены в аккуратные горизонтальные пилюли (`min-height: 34px; min-width: 46px; padding: 0.2rem 0.65rem; display: inline-flex; line-height: 1;`) → фактический размер **`34×49px`**.
+  2. **Полное название `#notifBtn` на мобильных (`<= 720px`)**: в просторном 2-колоночном подвале `#sidebarNav` (`390×844`) теперь отображается **`Уведомления`** (`.notif-label-full`), тогда как в узком планшетном сайдбаре (`721–1039px`) сохраняется компактное **`Уведомл.`** (`.notif-label-short`).
+  3. **Воздух сверху в мобильном `#chatHeader`**: увеличен `padding-top` (`0.28rem` → `0.42rem`, `padding: 0.42rem 0.55rem 0.24rem;`) — заголовок `'Продукт'` больше не прижимается к верхнему краю (итоговая высота шапки **`87px`**, `paddingTop: 6.72px`).
+  4. **Симметричные колонки `.auth-footer` (`<= 720px`)**: `repeat(2, auto)` заменено на `repeat(2, minmax(0, 1fr))` (`max-width: 340px; width: 100%;`) → идеально ровные колонки **`152px 152px`**.
+- **Тесты и сборка**:
+  - Добавлен регрессионный тест **#38** в `tests/ux_ui_audit_fixes.test.ts`.
+  - `npm test`: **`235 / 235` pass** (`62` suites, `0` fail, `0` skipped).
+  - `npm run build` и `npm run lint` (`tsc --noEmit && eslint frontend && node scripts/lint-frontend.mjs`, `50` JS-файлов `<= 580` строк): успешно.
+- **Визуальная QA-проверка (headless Chromium, `playwright-cli`, временный `.playwright-cli/` удалён)**:
+  - Повторные снимки `s9_fixed_auth_390.png`, `s9_fixed_list_390.png`, `s9_fixed_chat_390.png` подтвердили все 4 правки.
+  - Матрица переполнения (**12 проверок**): `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → **`overflowCount: 0`** (единственный `401` в консоли — намеренная имитация неавторизованной сессии для проверки экрана входа).
+
+
+
 
 

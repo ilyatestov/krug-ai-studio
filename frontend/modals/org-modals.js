@@ -58,7 +58,8 @@ export async function openOrganizationsModal({
           card.className = 'card-item row row-between';
           const info = document.createElement('div');
           info.className = 'org-card-info';
-          const title = document.createElement('b');
+          const title = document.createElement('div');
+          title.className = 'card-item-title';
           title.textContent = `${o.name} (${o.slug})`;
           const meta = document.createElement('div');
           meta.className = 'muted-text tabular-nums org-card-meta';
@@ -204,7 +205,8 @@ export async function openOrganizationsModal({
 
       const card = document.createElement('div');
       card.className = 'card-item stack';
-      const h = document.createElement('b');
+      const h = document.createElement('div');
+      h.className = 'card-item-title';
       h.textContent = `${org.name} (${org.slug})`;
       const q = document.createElement('div');
       q.className = 'muted-text tabular-nums';
@@ -244,7 +246,8 @@ export async function openOrganizationsModal({
 
         const mInfo = document.createElement('div');
         mInfo.className = 'org-card-info';
-        const mName = document.createElement('b');
+        const mName = document.createElement('div');
+        mName.className = 'card-item-title';
         mName.textContent = m.display_name ? `${m.display_name} (@${m.username})` : `@${m.username}`;
         const mRole = document.createElement('div');
         mRole.className = 'muted-text org-card-meta';
@@ -350,7 +353,8 @@ export async function openOrganizationsModal({
         for (const ws of workspaces) {
           const wsRow = document.createElement('div');
           wsRow.className = 'card-item row row-between';
-          const wsName = document.createElement('b');
+          const wsName = document.createElement('div');
+          wsName.className = 'card-item-title';
           wsName.textContent = ws.name;
           wsRow.appendChild(wsName);
 
@@ -452,7 +456,8 @@ export async function openOrganizationsModal({
         if (candidates.length > 0) {
           const transferCard = document.createElement('div');
           transferCard.className = 'card-item stack';
-          const trTitle = document.createElement('b');
+          const trTitle = document.createElement('div');
+          trTitle.className = 'modal-section-heading';
           trTitle.textContent = 'Передать владение организацией';
           const trHint = document.createElement('div');
           trHint.className = 'muted-text org-card-meta';

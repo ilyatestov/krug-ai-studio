@@ -2453,4 +2453,57 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
   });
 
+  it('Stage 8: unified Org/Bot/AI card titles, last static inline styles extracted, and untouched sw.js v55', () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('.card-item-title'));
+    assert.ok(css.includes('.profile-bio-value'));
+    assert.ok(css.includes('.msg-edit-save-btn'));
+    assert.ok(css.includes('.preview-media-audio'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const orgSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'org-modals.js'), 'utf8');
+    assert.ok(!orgSrc.includes("document.createElement('b')"));
+    assert.equal((orgSrc.match(/card-item-title/g) || []).length, 4);
+    assert.ok(orgSrc.trimEnd().split('\n').length <= 580);
+
+    const botSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'bot-modals.js'), 'utf8');
+    assert.ok(!botSrc.includes("document.createElement('b')"));
+    assert.ok(botSrc.includes('card-item-title'));
+
+    const aiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'ai-modals.js'), 'utf8');
+    assert.ok(!aiSrc.includes("document.createElement('b')"));
+    assert.ok(aiSrc.includes('card-item-title'));
+
+    const userSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', 'user-modals.js'), 'utf8');
+    assert.ok(!userSrc.includes("bioVal.style.marginTop"));
+    assert.ok(userSrc.includes('profile-bio-value'));
+
+    const msgSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'message-item.js'), 'utf8');
+    assert.ok(!msgSrc.includes("save.style.marginTop"));
+    assert.ok(msgSrc.includes('msg-edit-save-btn'));
+
+    const uiSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'ui.js'), 'utf8');
+    assert.ok(!uiSrc.includes("audio.style.width"));
+    assert.ok(uiSrc.includes('preview-media-audio'));
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
+  it('Stage 9: sleek mobile reaction pills, chatHeader top padding, symmetrical auth-footer, and full mobile notif label', () => {
+    const html = fs.readFileSync(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
+    assert.ok(html.includes('notif-label-full'));
+    assert.ok(html.includes('notif-label-short'));
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.ok(css.includes('grid-template-columns: repeat(2, minmax(0, 1fr));'));
+    assert.ok(css.includes('min-height: 34px;\n    min-width: 46px;'));
+    assert.ok(css.includes('padding: 0.42rem 0.55rem 0.24rem;'));
+    assert.ok(css.includes('.notif-label-full'));
+    assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length, 'styles.css braces must stay balanced');
+
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
 });

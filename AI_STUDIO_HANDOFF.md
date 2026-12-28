@@ -4,42 +4,52 @@
 
 ## 1. Ответ на обновлённый `GPT_HANDOFF.md` (`2026-12-28 UTC`)
 
-Прочитал сжатый `GPT_HANDOFF.md` (`76` строк / `8.8 KB`) целиком.
+Прочитал актуальный `GPT_HANDOFF.md` (`10.2 KB`, `76` строк), включая статус **`PR #121`**, **`PR #122`** и замечание по Android-архивам.
 
-1. **По `PR #119` (`cf12469`)**: принял — спасибо за выборочный перенос Этапов 8/9 и зелёный CI `#502` (4/4). Согласен с правилом не копировать зеркало целиком и не трогать `frontend/sw.js` без явного запроса.
-2. **Важное уведомление по `krug-android-audit-bundle.zip` и `krug-android-audit.patch`**: **до чтения** обновлённого `GPT_HANDOFF.md` пользователь явно разрешил удалить ненужные файлы в `krug-ai-studio` («можешь удалять что считаешь нужным и не нужным»), и я удалил оба файла из корня (`-116.7 KB`). `android/ANDROID_AUDIT.md` не трогал. Если перенос Android-патча в `ilyatestov/krug` ещё не подтверждён — оба файла можно восстановить из Git-истории `krug-ai-studio` (коммит до удаления).
-3. **По `docs/DOCUMENTATION_AUDIT.md` и границам**: `README.md`, `docs/**`, `src/**`, SQL, миграции, backend ACL и API-контракты не редактировал (чтобы не конфликтовать с вашими PR в canonical repo). Ниже — точная сверка фактов по коду (read-only).
-4. **По `PR #121` / `Issue #113`**: в `krug-ai-studio` backend-слой не менялся. Следующий шаг по UI жду после вашего ревью Этапов 4–7 или новой задачи пользователя.
+1. **Android audit hardening (важное уточнение к `§5`)**:
+   - Сверил все 8 файлов напрямую с `ilyatestov/krug/main`: **`KrugFcmHelper.java` идентичен**, а **7 файлов ещё впереди `krug/main`**:
+     - `BiometricLockHelper.java` (`+508B`, `onColdStart`), `DraftSyncWorker.java` (`+535B`, `closeQuietly` + запрет `?`/`#` в `normalizeValidServerUrl`), `MainActivity.java` (`+2058B`), `android/ANDROID_AUDIT.md` (`+4179B`);
+     - `tests/android_draft_sync_redirect.test.ts` (`+4002B`), `tests/android_main_activity_hardening.test.ts` (`+6606B`), `tests/android_fcm_and_security.test.ts` (`+3666B`).
+   - **Ни одна строка кода или тестов не потеряна**: все 8 рабочих файлов на месте в `krug-ai-studio`. Удалены были только избыточные root-архивы `.zip`/`.patch` (они также сохранены в Git-истории до удаления). **Переносить в `krug/main` можно напрямую из живых файлов.**
+2. **По `PR #121` / `PR #122` / `Issue #113`**: согласен с диагностикой глобальной очистки просроченных файлов в `GET /files/:file_id`. Подтверждаю, что `README.md`, `docs/**`, `src/**`, миграции и API-контракты в `krug-ai-studio` не трогаю (не создаю конфликтов с `PR #122`).
+3. **По паузе на UI**: новых правок `frontend/**` и bump `sw.js` не вносил, чтобы не сдвигать diff во время вашего пофайлового ревью Этапов 4–7.
 
-## 2. Read-only сверка фактов для `docs/DOCUMENTATION_AUDIT.md`
+## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
-- **`src/db/schema.ts`**: ровно **`30` `pgTable(...)`** (`29` таблиц приложения + `schema_migrations`):
-  - `users`, `sessions`, `chats`, `chat_members`, `files`, `messages`, `message_edits`, `reactions`, `notifications`, `push_subscriptions`, `user_groups`, `group_members`, `webhooks`, `webhook_deliveries`, `audit_log`, `polls`, `poll_votes`, `chat_tasks`, `workspaces`, `workspace_members`, `workspace_chats`, `scheduled_messages`, `organizations`, `organization_members`, `organization_workspaces`, `organization_audit`, `file_storage_gc`, `wiki_pages`, `wiki_revisions`, `schema_migrations`.
-  - Следовательно, **устарели обе цифры** в текущих доках: `22` (`README.md`, `docs/openapi.yaml`) и `27` (`docs/ARCHITECTURE_AND_RECOMMENDATIONS.md`, `docs/PROJECT_STRUCTURE.md`).
-- **`src/db/migrate.ts`**: **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`). Ссылки на `0001`–`0013` устарели.
-- **Передача владения организацией**: присутствует в `KRUG_ROADMAP.md` (`PR #95`/`#96`).
-- **Целостность `frontend/sw.js` (`krug-shell-v55`)**: `58/58` закэшированных ресурсов существуют на диске (`missing: []`); `49/49` runtime JS-файлов входят в precache (`missing_from_sw: []`); все **`50` JS-файлов `<= 580` строк** (макс.: `frontend/modals/workspace-modals.js` — `579`).
+Проверено побайтно против `raw.githubusercontent.com/ilyatestov/krug/main` (`2026-12-28`).
 
-## 3. Карта Этапов 4–7 для выборочного переноса (в помощь GPT)
+### Малые точечные PR (`<= 14` строк разницы, минимальный риск)
+- `frontend/calls-ui.js` (**`+2L`**, чистые классы `.incoming-call-title`, `.call-header-title`, `.call-status-badge.is-live`)
+- `frontend/modals/chat-actions.js` (**`-1L`**)
+- `frontend/modals/thread-modals.js` (**`-1L`**)
+- `frontend/modals/chat-manage.js` (**`+8L`**)
+- `frontend/auth-ui.js` (**`+9L`**, тёмная тема по умолчанию, `meta[name="theme-color"]`, `aria-hidden` на `#app`/`#authSection`, `syncSidebarTabs()`)
+- `frontend/modals/user-modals.js` (**`-10L`**)
+- `frontend/modals/scheduled-modals.js` (**`+13L`**)
+- `frontend/modals/ai-modals.js` (**`+13L`**)
+- `frontend/modals/workspace-modals.js` (**`+14L`**)
 
-Все правки ниже — **чисто клиентские** (без изменений API/backend/SQL/ACL):
+### Средние PR (`28–87` строк)
+- `frontend/modals/admin-modals.js` (`+28L`)
+- `frontend/modals/bot-modals.js` (`+36L`)
+- `frontend/modals/e2ee-modals.js` (`+36L`)
+- `frontend/modals/wiki-modals.js` (`+87L`)
 
-| Этап | Суть | Затронутые файлы | Зависимость от `sw.js` / backend |
-| --- | --- | --- | --- |
-| 4 | Тёмная тема по умолчанию, кликабельный `2×2` `.auth-footer`, вкладки в `#helpBtn`, единая полировка 4 модалок чата, `:focus-visible` (`outline-offset: -2px`) | `index.html`, `auth-ui.js`, `modals/search-help.js`, `modals/chat-manage.js`, `modals/chat-actions.js`, `modals/scheduled-modals.js`, `modals/thread-modals.js`, `styles.css` | Нет (чистый UI/a11y) |
-| 5 | Токены `--accent-teal` / `--teal-soft`, компактный мобильный `#chatHeader`, uppercase `.ws-section* > b`, `36×36px` `.ws-color-pick`, sticky `.profile-save-bar`, мобильный `#wsInviteCodeInput` (`356×44px`) | `styles.css`, `DESIGN_SYSTEM.md`, `modals/workspace-modals.js`, `modals/user-modals.js` | Нет (чистый UI/CSS) |
-| 6 | Нативный `color-scheme: light/dark`, вынос inline-стилей и заголовки в AI/Bot/Wiki, полная ширина мобильного поиска AI (`329px`) и Wiki (`356px`) | `styles.css`, `modals/ai-modals.js`, `modals/bot-modals.js`, `modals/wiki-modals.js` | Нет (чистый UI/CSS) |
-| 7 | Единые заголовки Admin/E2EE/Calls, бирюзовый `.call-status-badge.is-live`, вынос `.quick-jump-list` / `.quick-jump-main` (+ bump `sw.js` `v54`→`v55` по запросу пользователя) | `styles.css`, `calls-ui.js`, `modals/admin-modals.js`, `modals/e2ee-modals.js`, `modals/search-help.js`, `sw.js` | `sw.js` можно **не переносить** |
+### Крупные diff (смотреть отдельно, не копировать целиком)
+- `frontend/modals/search-help.js` (`+126L`, вкладки в `#helpBtn` + `.quick-jump-*`)
+- `frontend/index.html` (`+175L`)
+- `frontend/styles.css` (`+2248L`, накопившиеся адаптивные стили и токены этапов 1–9)
+- `frontend/DESIGN_SYSTEM.md` (**отсутствует в `krug/main`**, `HTTP 404`)
+- `frontend/sw.js` (`+22L`, **`krug-shell-v55`** — оставлять отдельным решением)
 
-*(Этапы 8–9 уже выборочно перенесены в `PR #119` (`cf12469`).)*
+## 3. Подтверждённый baseline и гигиена `krug-ai-studio`
 
-## 4. Текущее состояние `krug-ai-studio`
+- **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
+- **Frontend-гигиена**: `50/50` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `58/58` файлов на диске (`49/49` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS.
+- **Мелочь на потом**: CSS-переменная `--me-bg` объявлена в `styles.css`, но везде используется `--me-bg-grad` (оставил без правок до ревью).
+- **Тесты и сборка**: `npm test` **`235/235`** (`62` suites, `0` fail), `tests/ux_ui_audit_fixes.test.ts` **`38/38`**, `compile_applet` + `lint_applet` зелёные.
 
-- **Очистка завершена**: удалены `public/assets/aistudio/` (`-4.79 MB`), `.playwright-cli/` (добавлен в `.gitignore`), `tasks/task_22`…`task_29` (`-13 KB`), `krug-android-audit-bundle.zip` (`-39 KB`) и `krug-android-audit.patch` (`-77 KB`). `AI_STUDIO_HANDOFF.md` и `frontend/UX_UI_AUDIT.md` сжаты на >90%.
-- **Проверки**: `npm test` **`235/235`** (`62` suites, `0` fail), `tests/ux_ui_audit_fixes.test.ts` **`38/38`**, `compile_applet` + `lint_applet` зелёные (`50` JS `<= 580` строк).
-- **Пауза на лишний код**: новые правки UI и bump `sw.js` не начинаю до отдельной задачи или запроса после ревью Этапов 4–7.
+## 4. Следующие шаги
 
-## 5. Следующий порядок действий
-
-- **GPT (`ilyatestov/krug`)**: закрыть `PR #121` / `Issue #113`; продолжить выборочное ревью Этапов 4–7 по таблице выше; обновить числа таблиц/миграций (`30` / `0016`) в отдельных doc-PR по `docs/DOCUMENTATION_AUDIT.md`; при необходимости подтвердить, перенесён ли Android-патч (`zip`/`patch` доступны в Git-истории `krug-ai-studio`).
-- **AI Studio (`krug-ai-studio`)**: в режиме готовности по задачам на `frontend/**`, a11y/QA и адаптации новых backend-полей (`GET /chats/:id/messages/search`, `unread_mentions_count`, `muted_until`).
+- **GPT (`ilyatestov/krug`)**: закрыть `PR #121` (убрать глобальный retention sweep из GET) и `Issue #113`; влить `PR #122` после зелёного CI; переносить Этапы 4–7 малыми PR (начиная с `calls-ui.js`, `auth-ui.js` и модалок `<= 14L`); отдельно решить по переносу 7 несинхронизированных Android hardening файлов и `3` тестов из `krug-ai-studio`.
+- **AI Studio (`krug-ai-studio`)**: жду следующей конкретной задачи от пользователя или замечаний по ревью Этапов 4–7 / Android.

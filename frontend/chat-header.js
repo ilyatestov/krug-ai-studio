@@ -13,6 +13,8 @@ import { bindChatSearchEvents } from './ui.js';
 export function createChatController({
   state, dom, api, media, formatTime, localizeChatKind, actions, openModal, closeModal, showToast,
 }) {
+  let loadChatsSeq = 0;
+
   function syncSidebarTabs() {
     for (const btn of dom.folderTabButtons) {
       const f = btn.dataset.folder;
@@ -169,17 +171,20 @@ export function createChatController({
   }
 
   async function loadChats() {
+    const seq = ++loadChatsSeq;
     try {
       const q = dom.chatSearchInput.value.trim();
       const params = new URLSearchParams({ archived: String(state.showArchived) });
       if (q) params.set('q', q);
       const data = await api(`/chats/?${params.toString()}`);
+      if (seq !== loadChatsSeq) return;
       state.chats = data.items || [];
       actions.renderChatList();
       if (!state.currentChatId && state.chats.length > 0 && window.innerWidth > 720) {
         selectChat(state.chats[0].chat.id);
       }
     } catch (err) {
+      if (seq !== loadChatsSeq) return;
       if (!state.chats.length && dom.chatlistEl) {
         dom.chatlistEl.innerHTML = '';
         const box = document.createElement('div');
@@ -265,6 +270,7 @@ export function createChatController({
       updateMuteButton();
       applyPinnedState(state.currentChatInfo, { rerender: false });
     } catch {
+      if (state.currentChatId !== chatId) return;
       state.currentChatInfo = null;
       state.chatLastReadAt = null;
       if (dom.chatHeaderLeft) dom.chatHeaderLeft.classList.remove('clickable');
@@ -272,6 +278,7 @@ export function createChatController({
       updatePinChatButton();
       updatePinnedBanner(null);
     }
+    if (state.currentChatId !== chatId) return;
     await actions.loadMessages(chatId);
   }
 
@@ -390,9 +397,10 @@ export function createChatController({
     }
     if (dom.sharedMediaBtn) {
       dom.sharedMediaBtn.addEventListener('click', () => {
-        if (!state.currentChatId) return;
+        const chatId = state.currentChatId;
+        if (!chatId) return;
         void openSharedMediaModal({
-          chatId: state.currentChatId,
+          chatId,
           api,
           fetchFileBlob: media.fetchFileBlob,
           thumbUrlCache: state.thumbUrlCache,
@@ -401,7 +409,7 @@ export function createChatController({
           closeModal,
           showToast,
           onOpenLightbox: actions.openLightbox,
-          onJumpToMessage: (msgId) => actions.jumpToChatMessage(state.currentChatId, msgId),
+          onJumpToMessage: (msgId) => actions.jumpToChatMessage(chatId, msgId),
         });
       });
     }
@@ -412,15 +420,18 @@ export function createChatController({
     }
     if (dom.muteChatBtn) {
       dom.muteChatBtn.addEventListener('click', async () => {
-        if (!state.currentChatId || dom.muteChatBtn.disabled) return;
+        const chatId = state.currentChatId;
+        if (!chatId || dom.muteChatBtn.disabled) return;
         dom.muteChatBtn.disabled = true;
         try {
-          const res = await api(`/chats/${state.currentChatId}/mute`, {
+          const res = await api(`/chats/${chatId}/mute`, {
             method: 'POST',
             body: JSON.stringify({}),
           });
-          if (state.currentChatInfo) state.currentChatInfo.muted = res.muted;
-          updateMuteButton();
+          if (state.currentChatInfo && state.currentChatInfo.id === chatId) {
+            state.currentChatInfo.muted = res.muted;
+            updateMuteButton();
+          }
           loadChats();
           showToast(res.muted ? 'Уведомления чата отключены' : 'Уведомления чата включены');
         } catch (err) {
@@ -441,9 +452,10 @@ export function createChatController({
     });
     if (dom.pinnedListBtn) {
       dom.pinnedListBtn.addEventListener('click', () => {
-        if (!state.currentChatId || state.pinnedList.length === 0) return;
+        const chatId = state.currentChatId;
+        if (!chatId || state.pinnedList.length === 0) return;
         openPinnedMessagesModal({
-          chatId: state.currentChatId,
+          chatId,
           pinnedMessages: state.pinnedList,
           canUnpin: canPinInCurrentChat(),
           api,
@@ -451,17 +463,18 @@ export function createChatController({
           openModal,
           closeModal,
           showToast,
-          onJump: (msgId) => void actions.jumpToChatMessage(state.currentChatId, msgId),
-          onPinnedUpdated: (res) => applyPinnedState(res),
+          onJump: (msgId) => void actions.jumpToChatMessage(chatId, msgId),
+          onPinnedUpdated: (res) => { if (state.currentChatId === chatId) applyPinnedState(res); },
         });
       });
     }
     dom.unpinBtn.addEventListener('click', async () => {
-      if (!state.currentChatId || dom.unpinBtn.disabled) return;
+      const chatId = state.currentChatId;
+      if (!chatId || dom.unpinBtn.disabled) return;
       const activePinned = state.pinnedList[state.activePinnedIdx] || state.pinnedList[0];
       dom.unpinBtn.disabled = true;
       try {
-        const res = await api(`/chats/${state.currentChatId}/pin`, {
+        const res = await api(`/chats/${chatId}/pin`, {
           method: 'POST',
           body: JSON.stringify(
             activePinned && activePinned.id
@@ -469,7 +482,7 @@ export function createChatController({
               : { message_id: null }
           ),
         });
-        applyPinnedState(res);
+        if (state.currentChatId === chatId) applyPinnedState(res);
         showToast('Сообщение откреплено');
       } catch (err) {
         showToast(err.message);

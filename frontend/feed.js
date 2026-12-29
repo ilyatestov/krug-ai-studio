@@ -24,6 +24,8 @@ export function createFeedController({
   showToast,
 }) {
   let selectionDeleteConfirm = null;
+  let loadSeq = 0;
+  let loadingOlder = false;
 
   function isNearBottom() {
     if (!dom.messagesEl) return true;
@@ -42,13 +44,14 @@ export function createFeedController({
   }
 
   async function markRead(messageIds) {
-    if (!state.currentChatId || !messageIds.length) return;
+    const chatId = state.currentChatId;
+    if (!chatId || !messageIds.length) return;
     try {
-      await api(`/chats/${state.currentChatId}/messages/read`, {
+      await api(`/chats/${chatId}/messages/read`, {
         method: 'POST',
         body: JSON.stringify({ message_ids: messageIds }),
       });
-      const chatEntry = state.chats.find((item) => item.chat && item.chat.id === state.currentChatId);
+      const chatEntry = state.chats.find((item) => item.chat && item.chat.id === chatId);
       if (chatEntry && chatEntry.unread_count > 0) {
         chatEntry.unread_count = 0;
         actions.renderChatList();
@@ -57,7 +60,9 @@ export function createFeedController({
   }
 
   async function loadOlderMessages() {
-    if (!state.currentChatId || !state.oldestLoadedId) return;
+    const chatId = state.currentChatId;
+    const beforeId = state.oldestLoadedId;
+    if (!chatId || !beforeId || loadingOlder) return;
     try {
       const prevHeight = dom.messagesEl.scrollHeight;
       const curWin = computeMessageWindow(
@@ -73,9 +78,11 @@ export function createFeedController({
         return;
       }
 
+      loadingOlder = true;
       const descRows = await api(
-        `/chats/${state.currentChatId}/messages?order=desc&limit=50&before_id=${state.oldestLoadedId}`
+        `/chats/${chatId}/messages?order=desc&limit=50&before_id=${beforeId}`
       );
+      if (state.currentChatId !== chatId || state.isSearchView) return;
       const rows = Array.isArray(descRows) ? descRows.slice().reverse() : [];
       state.hasMoreOlder = rows.length === 50;
       if (rows.length > 0) {
@@ -91,7 +98,9 @@ export function createFeedController({
       }
       renderMessageWindow({ preserveScrollFromBottom: prevHeight });
     } catch (err) {
-      showToast(err.message);
+      if (state.currentChatId === chatId) showToast(err.message);
+    } finally {
+      loadingOlder = false;
     }
   }
 
@@ -163,11 +172,12 @@ export function createFeedController({
   }
 
   async function loadMessages(chatId) {
+    const seq = ++loadSeq;
     if (dom.messagesEl) dom.messagesEl.setAttribute('aria-busy', 'true');
     try {
       state.isSearchView = false;
       const descRows = await api(`/chats/${chatId}/messages?order=desc&limit=50`);
-      if (chatId !== state.currentChatId || state.isSearchView) return;
+      if (seq !== loadSeq || chatId !== state.currentChatId || state.isSearchView) return;
       const rows = Array.isArray(descRows) ? descRows.slice().reverse() : [];
       const fetchedIds = new Set(rows.map((r) => r.id));
       const maxFetchedId = rows.length > 0 ? rows[rows.length - 1].id : 0;
@@ -204,7 +214,7 @@ export function createFeedController({
         if (lastId) markRead([lastId]);
       }
     } catch (err) {
-      if (chatId !== state.currentChatId) return;
+      if (seq !== loadSeq || chatId !== state.currentChatId) return;
       dom.messagesEl.innerHTML = '';
       const wrap = document.createElement('div');
       wrap.className = 'messages-empty';
@@ -225,7 +235,7 @@ export function createFeedController({
       wrap.append(title, sub, retryBtn);
       dom.messagesEl.appendChild(wrap);
     } finally {
-      if (chatId === state.currentChatId && dom.messagesEl) dom.messagesEl.setAttribute('aria-busy', 'false');
+      if (seq === loadSeq && chatId === state.currentChatId && dom.messagesEl) dom.messagesEl.setAttribute('aria-busy', 'false');
     }
   }
 
@@ -371,6 +381,7 @@ export function createFeedController({
     if (!chatId || !messageId) return;
     if (state.currentChatId !== chatId || state.isSearchView) {
       await actions.selectChat(chatId);
+      if (state.currentChatId !== chatId) return;
     }
     let targetEl = document.querySelector(`[data-msg-id="${messageId}"]`);
     if (!targetEl) {
@@ -383,6 +394,7 @@ export function createFeedController({
           const descRows = await api(
             `/chats/${chatId}/messages?order=desc&limit=50&before_id=${Number(messageId) + 1}`
           );
+          if (state.currentChatId !== chatId || state.isSearchView) return;
           const olderRows = Array.isArray(descRows) ? descRows.slice().reverse() : [];
           if (olderRows.length > 0) {
             const map = new Map(state.loadedMessages.map((item) => [item.id, item]));
@@ -397,6 +409,7 @@ export function createFeedController({
             renderMessageWindow({ scrollTo: null });
           }
         } catch (err) {
+          if (state.currentChatId !== chatId) return;
           showToast(err?.message || 'Не удалось загрузить сообщение');
         }
       }
@@ -456,16 +469,19 @@ export function createFeedController({
         'Удалить',
         'Точно удалить?',
         async () => {
+          const chatId = state.currentChatId;
           const ids = Array.from(state.selectedMsgIds);
-          if (!state.currentChatId || ids.length === 0) return false;
+          if (!chatId || ids.length === 0) return false;
           try {
-            const res = await api(`/chats/${state.currentChatId}/messages/bulk-delete`, {
+            const res = await api(`/chats/${chatId}/messages/bulk-delete`, {
               method: 'POST',
               body: JSON.stringify({ message_ids: ids }),
             });
-            setSelectionMode(false);
             showToast(`Удалено сообщений: ${res.deleted || 0}`);
-            loadMessages(state.currentChatId);
+            if (state.currentChatId === chatId) {
+              setSelectionMode(false);
+              loadMessages(chatId);
+            }
             actions.loadChats();
           } catch (err) {
             showToast(err?.message || 'Не удалось удалить выбранные сообщения');

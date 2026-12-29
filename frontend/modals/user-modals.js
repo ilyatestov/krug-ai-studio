@@ -15,7 +15,9 @@ export async function openUserProfileModal({ userId, currentUser, api, fetchAvat
   try {
     const profile = await api(`/users/${userId}`);
     const displayName = profile.display_name || profile.username || `#${userId}`;
-    openModal('Профиль пользователя', (body) => {
+    openModal('Профиль пользователя', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack';
 
@@ -85,15 +87,12 @@ export async function openUserProfileModal({ userId, currentUser, api, fetchAvat
         msgBtn.addEventListener('click', async () => {
           msgBtn.disabled = true;
           try {
-            const directChat = await api('/chats/direct', {
-              method: 'POST',
-              body: JSON.stringify({ user_id: profile.id }),
-            });
+            const directChat = await api('/chats/direct', { method: 'POST', body: JSON.stringify({ user_id: profile.id }) });
+            if (closed) return;
             closeModal();
             await onOpenDirectChat(directChat.id);
           } catch (err) {
-            showToast(err?.message || 'Не удалось открыть личный чат');
-            msgBtn.disabled = false;
+            if (!closed) { showToast(err?.message || 'Не удалось открыть личный чат'); msgBtn.disabled = false; }
           }
         });
         stack.appendChild(msgBtn);
@@ -132,7 +131,9 @@ export async function openProfileModal({
 }) {
   try {
     const [me, sessData] = await Promise.all([api('/auth/me'), api('/auth/sessions')]);
-    openModal('Профиль и настройки', (body) => {
+    openModal('Профиль и настройки', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack profile-modal-view';
 
@@ -331,10 +332,9 @@ export async function openProfileModal({
           }
           if (typeof onProfileUpdated === 'function') onProfileUpdated();
           showToast('Настройки сохранены');
-          closeModal();
+          if (!closed) closeModal();
         } catch (err) {
-          saveBtn.disabled = false;
-          showToast(err?.message || 'Не удалось сохранить профиль');
+          if (!closed) { saveBtn.disabled = false; showToast(err?.message || 'Не удалось сохранить профиль'); }
         }
       });
 
@@ -346,31 +346,25 @@ export async function openProfileModal({
         tfaBtn.disabled = true;
         try {
           if (me.two_factor_enabled) {
-            openModal('Отключение 2FA', (b2) => {
+            openModal('Отключение 2FA', (b2, onC2) => {
+              let c2 = false;
+              if (typeof onC2 === 'function') onC2(() => { c2 = true; });
               const s2 = document.createElement('div');
               s2.className = 'stack';
-              const hint = document.createElement('div');
-              hint.className = 'muted-text';
-              hint.textContent = 'Введите текущий 6-значный код 2FA или пароль аккаунта:';
-              const inp = document.createElement('input');
-              inp.placeholder = 'Код 2FA (6 цифр) или пароль';
+              const hint = Object.assign(document.createElement('div'), { className: 'muted-text', textContent: 'Введите текущий 6-значный код 2FA или пароль аккаунта:' });
+              const inp = Object.assign(document.createElement('input'), { placeholder: 'Код 2FA (6 цифр) или пароль' });
               inp.setAttribute('aria-label', 'Код 2FA или пароль');
-              const disBtn = document.createElement('button');
-              disBtn.type = 'button';
-              disBtn.className = 'danger';
-              disBtn.textContent = 'Подтвердить отключение';
+              const disBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'Подтвердить отключение' });
               const submitDisable = async () => {
                 const val = inp.value.trim();
                 if (!val) { inp.focus(); return; }
                 disBtn.disabled = true;
                 try {
-                  const payload = /^\d{6}$/.test(val) ? { code: val } : { password: val };
-                  await api('/auth/2fa/disable', { method: 'POST', body: JSON.stringify(payload) });
+                  await api('/auth/2fa/disable', { method: 'POST', body: JSON.stringify(/^\d{6}$/.test(val) ? { code: val } : { password: val }) });
                   showToast('2FA отключена');
-                  closeModal();
+                  if (!c2) closeModal();
                 } catch (err) {
-                  disBtn.disabled = false;
-                  showToast(err?.message || 'Не удалось отключить 2FA');
+                  if (!c2) { disBtn.disabled = false; showToast(err?.message || 'Не удалось отключить 2FA'); }
                 }
               };
               disBtn.addEventListener('click', submitDisable);
@@ -380,18 +374,16 @@ export async function openProfileModal({
             });
           } else {
             const setup = await api('/auth/2fa/setup', { method: 'POST' });
-            openModal('Настройка 2FA (TOTP)', (b2) => {
+            if (closed) return;
+            openModal('Настройка 2FA (TOTP)', (b2, onC2) => {
+              let c2 = false;
+              if (typeof onC2 === 'function') onC2(() => { c2 = true; });
               const s2 = document.createElement('div');
               s2.className = 'stack';
-              const sec = document.createElement('div');
-              sec.className = 'card-item';
-              sec.textContent = `Секрет TOTP: ${setup.secret}`;
-              const codeInp = document.createElement('input');
-              codeInp.placeholder = 'Введите 6-значный код подтверждения';
+              const sec = Object.assign(document.createElement('div'), { className: 'card-item', textContent: `Секрет TOTP: ${setup.secret}` });
+              const codeInp = Object.assign(document.createElement('input'), { placeholder: 'Введите 6-значный код подтверждения' });
               codeInp.setAttribute('aria-label', 'Код подтверждения 2FA');
-              const enBtn = document.createElement('button');
-              enBtn.type = 'button';
-              enBtn.textContent = 'Подтвердить 2FA';
+              const enBtn = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Подтвердить 2FA' });
               const submitEnable = async () => {
                 const code = codeInp.value.trim();
                 if (!code) { codeInp.focus(); return; }
@@ -399,10 +391,9 @@ export async function openProfileModal({
                 try {
                   await api('/auth/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
                   showToast('2FA включена');
-                  closeModal();
+                  if (!c2) closeModal();
                 } catch (err) {
-                  enBtn.disabled = false;
-                  showToast(err?.message || 'Неверный код 2FA');
+                  if (!c2) { enBtn.disabled = false; showToast(err?.message || 'Неверный код 2FA'); }
                 }
               };
               enBtn.addEventListener('click', submitEnable);
@@ -412,9 +403,9 @@ export async function openProfileModal({
             });
           }
         } catch (err) {
-          showToast(err?.message || 'Не удалось настроить 2FA');
+          if (!closed) showToast(err?.message || 'Не удалось настроить 2FA');
         } finally {
-          tfaBtn.disabled = false;
+          if (!closed) tfaBtn.disabled = false;
         }
       });
 
@@ -468,11 +459,11 @@ export async function openProfileModal({
           try {
             await api('/auth/claim-admin', { method: 'POST', body: JSON.stringify({}) });
             showToast('Вы получили права администратора');
+            if (closed) return;
             closeModal();
             initSession();
           } catch (err) {
-            claimBtn.disabled = false;
-            showToast(err?.message || 'Не удалось получить права администратора');
+            if (!closed) { claimBtn.disabled = false; showToast(err?.message || 'Не удалось получить права администратора'); }
           }
         });
         stack.appendChild(claimBtn);

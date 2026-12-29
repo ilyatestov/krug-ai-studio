@@ -51,6 +51,7 @@ export function createVoiceRecorder({ onTick, onFinish, onCancel, onError }) {
   let startMs = 0;
   let cancelled = false;
   let finished = false;
+  let starting = false;
 
   const cleanupMedia = () => {
     if (timer) {
@@ -72,17 +73,24 @@ export function createVoiceRecorder({ onTick, onFinish, onCancel, onError }) {
     if (!isVoiceRecordingSupported()) {
       throw new Error('Браузер не поддерживает запись голосовых сообщений');
     }
+    if (starting || recorder || stream) return;
+    starting = true;
     cancelled = false;
     finished = false;
     chunks = [];
 
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      throw new Error('Нет доступа к микрофону. Проверьте разрешения браузера.');
-    }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        throw new Error('Нет доступа к микрофону. Проверьте разрешения браузера.');
+      }
+      if (cancelled) {
+        cleanupMedia();
+        return;
+      }
 
-    const picked = pickSupportedAudioMimeType();
+      const picked = pickSupportedAudioMimeType();
     try {
       recorder = picked.mimeType
         ? new MediaRecorder(stream, { mimeType: picked.mimeType })
@@ -146,6 +154,9 @@ export function createVoiceRecorder({ onTick, onFinish, onCancel, onError }) {
         stop();
       }
     }, 250);
+    } finally {
+      starting = false;
+    }
   }
 
   function stop() {
@@ -327,6 +338,7 @@ export function buildVoicePlayerElement({ file, durationSec, fetchFileBlob, thum
       playBtn.disabled = true;
       playBtn.setAttribute('aria-busy', 'true');
       const el = await ensureAudio();
+      if (wrap.isConnected === false) return;
       el.playbackRate = VOICE_SPEEDS[speedIdx];
       if (!el.paused) {
         el.pause();
@@ -359,6 +371,7 @@ export function buildVoicePlayerElement({ file, durationSec, fetchFileBlob, thum
     try {
       loading = true;
       const el = await ensureAudio();
+      if (wrap.isConnected === false) return;
       if (Number.isFinite(el.duration) && el.duration > 0) {
         el.currentTime = (Number(seekInput.value) / 100) * el.duration;
         syncUi();

@@ -194,6 +194,7 @@ export function openQuickSwitcherModal({
                 method: 'POST',
                 body: JSON.stringify(isSelf ? {} : { user_id: u.id }),
               });
+              if (closed) return;
               closed = true;
               closeModal();
               if (typeof onOpenDirectChat === 'function') {
@@ -202,6 +203,7 @@ export function openQuickSwitcherModal({
                 onSelectChat(chat.id);
               }
             } catch (err) {
+              if (closed) return;
               btn.disabled = false;
               if (typeof showToast === 'function') {
                 showToast(err?.message || 'Не удалось открыть чат с пользователем');

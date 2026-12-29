@@ -3108,7 +3108,609 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 20: close/race guards in user, quick-switcher, and workspace modals complete full modal coverage', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    const memStore = new Map<string, string>();
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, v); },
+      removeItem: (k: string) => { memStore.delete(k); },
+    };
+    type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    const collectText = (n: FakeNode): string =>
+      [n.textContent || '', ...n.children.map(collectText)].join(' ');
+    try {
+      // 1) user-modals.js: closing user profile before /chats/direct resolves must NOT call closeModal or onOpenDirectChat
+      const { openUserProfileModal, openProfileModal } = await import('../frontend/modals/user-modals.js');
+      let uClose = 0;
+      let uOpened = 0;
+      let uCleanup: (() => void) | null = null;
+      let resolveDirect!: (v: unknown) => void;
+      const uBody = makeNode('div');
+      await openUserProfileModal({
+        userId: 7,
+        currentUser: { id: 1 },
+        api: (url: string) => {
+          if (url === '/users/7') return Promise.resolve({ id: 7, username: 'alex', display_name: 'Alex', role: 'member' });
+          return new Promise((resolve) => { resolveDirect = resolve; });
+        },
+        fetchAvatarUrl: async () => null,
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(uBody, (fn) => { uCleanup = fn; }),
+        closeModal: () => { uClose += 1; },
+        showToast: () => {},
+        onOpenDirectChat: async () => { uOpened += 1; },
+      });
+      uBody.querySelectorAll('button').find((b) => b.textContent === 'Написать сообщение')!.click();
+      uCleanup!();
+      resolveDirect({ id: 55 });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(uClose, 0, 'closed user profile must not call closeModal');
+      assert.equal(uOpened, 0, 'closed user profile must not navigate to direct chat');
+
+      // Closing profile modal while /auth/2fa/setup is pending must NOT open the TOTP modal
+      let pOpenCount = 0;
+      let pCleanup: (() => void) | null = null;
+      let resolveSetup!: (v: unknown) => void;
+      const pBody = makeNode('div');
+      await openProfileModal({
+        currentUser: { id: 1, username: 'me', role: 'member' },
+        setCurrentUser: () => {},
+        api: (url: string) => {
+          if (url === '/auth/me') return Promise.resolve({ id: 1, username: 'me', role: 'member', two_factor_enabled: 0 });
+          if (url === '/auth/sessions') return Promise.resolve({ sessions: [] });
+          return new Promise((resolve) => { resolveSetup = resolve; });
+        },
+        fetchAvatarUrl: async () => null,
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) => {
+          pOpenCount += 1;
+          render(pBody, (fn) => { pCleanup = fn; });
+        },
+        closeModal: () => {},
+        showToast: () => {},
+        enableWebPush: async () => {},
+        initSession: () => {},
+        hasAndroidSettings: false,
+        onAndroidSettings: () => {},
+      });
+      pBody.querySelectorAll('button').find((b) => b.textContent === 'Настроить 2FA')!.click();
+      pCleanup!();
+      resolveSetup({ secret: 'JBSWY3DPEHPK3PXP' });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(pOpenCount, 1, 'closed profile modal must not reopen TOTP setup modal');
+
+      // 2) search-help.js: quick switcher direct chat click ignores resolution after close
+      const { openQuickSwitcherModal } = await import('../frontend/modals/search-help.js');
+      const sBody = makeNode('div');
+      let sClose = 0;
+      let sOpened = 0;
+      let sCleanup: (() => void) | null = null;
+      let resolveSearchDirect!: (v: unknown) => void;
+      openQuickSwitcherModal({
+        chats: [],
+        currentUser: { id: 1 },
+        api: (url: string) => {
+          if (url.startsWith('/search?')) {
+            return Promise.resolve({ chats: [], messages: [], users: [{ id: 9, username: 'kate', display_name: 'Kate' }] });
+          }
+          return new Promise((resolve) => { resolveSearchDirect = resolve; });
+        },
+        fetchAvatarUrl: async () => null,
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(sBody, (fn) => { sCleanup = fn; }),
+        closeModal: () => { sClose += 1; },
+        showToast: () => {},
+        onSelectChat: () => {},
+        onOpenDirectChat: async () => { sOpened += 1; },
+      });
+      const sInp = sBody.querySelector('input')!;
+      sInp.value = 'kate';
+      sInp.dispatch('input');
+      await new Promise((r) => setTimeout(r, 230));
+      const userBtn = sBody.querySelectorAll('button').find((b) => collectText(b).includes('Kate'))!;
+      userBtn.click();
+      sCleanup!();
+      resolveSearchDirect({ id: 77 });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(sClose, 0, 'closed quick switcher must not call closeModal');
+      assert.equal(sOpened, 0, 'closed quick switcher must not open direct chat');
+
+      // 3) workspace-modals.js: stale detail response ignored & onCleanup clears state.activeWorkspaceModal
+      const { openWorkspacesModal } = await import('../frontend/modals/workspace-modals.js');
+      const wBody = makeNode('div');
+      const wsState: { workspaces: unknown[]; activeWorkspaceId: number | null; chats: unknown[]; currentUser: { id: number; role: string }; activeWorkspaceModal?: unknown } = {
+        workspaces: [],
+        activeWorkspaceId: null,
+        chats: [],
+        currentUser: { id: 1, role: 'member' },
+      };
+      let wCleanup: (() => void) | null = null;
+      const wPending = new Map<string, Deferred>();
+      await openWorkspacesModal({
+        state: wsState,
+        api: (url: string) => {
+          if (url === '/workspaces') {
+            return Promise.resolve({
+              workspaces: [
+                { id: 1, name: 'Space A', chat_count: 0, member_count: 1 },
+                { id: 2, name: 'Space B', chat_count: 0, member_count: 1 },
+              ],
+            });
+          }
+          return new Promise((resolve, reject) => { wPending.set(url, { resolve, reject }); });
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(wBody, (fn) => { wCleanup = fn; }),
+        showToast: () => {},
+        onSelectWorkspace: () => {},
+        onWorkspacesChanged: () => {},
+        onOpenWorkspaceMedia: () => {},
+        onOpenWorkspaceWiki: () => {},
+      });
+      assert.ok(wsState.activeWorkspaceModal, 'activeWorkspaceModal should be registered');
+      const manageBtns = wBody.querySelectorAll('.ws-card-manage-btn');
+      manageBtns[0].click();
+      manageBtns[1].click();
+      wPending.get('/workspaces/2')!.resolve({ workspace: { id: 2, name: 'FRESH_SPACE_B', my_role: 'member', chats: [], members: [] } });
+      await new Promise((r) => setTimeout(r, 15));
+      wPending.get('/workspaces/1')!.resolve({ workspace: { id: 1, name: 'STALE_SPACE_A', my_role: 'member', chats: [], members: [] } });
+      await new Promise((r) => setTimeout(r, 15));
+      const wText = collectText(wBody);
+      assert.equal(wText.includes('FRESH_SPACE_B'), true);
+      assert.equal(wText.includes('STALE_SPACE_A'), false, 'stale workspace detail must not overwrite fresh workspace');
+      assert.equal(typeof wCleanup, 'function');
+      wCleanup!();
+      assert.equal(wsState.activeWorkspaceModal, null, 'onCleanup must clear activeWorkspaceModal');
+
+      for (const f of ['user-modals.js', 'search-help.js', 'workspace-modals.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, 'modals', f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  });
+
+  it('Stage 21: feed.js cross-chat race guards (markRead, loadSeq, jumpToChatMessage) and polls.js double-vote lock', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      ...doc,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    };
+    type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    try {
+      const { createFeedController } = await import('../frontend/feed.js');
+      const messagesEl = makeNode('div');
+      const pendingLoad: Deferred[] = [];
+      let resolveMarkRead!: () => void;
+      let renderChatsCalls = 0;
+
+      const state = {
+        currentChatId: 1,
+        currentUser: { id: 1 },
+        chats: [
+          { chat: { id: 1, title: 'Chat 1' }, unread_count: 3 },
+          { chat: { id: 2, title: 'Chat 2' }, unread_count: 5 },
+        ],
+        loadedMessages: [] as Array<{ id: number; chat_id: number; body: string; sender_id: number; created_at: string }>,
+        windowEnd: null as number | null,
+        hasMoreOlder: false,
+        oldestLoadedId: null as number | null,
+        isSearchView: false,
+        firstUnreadMsgId: null as number | null,
+        chatLastReadAt: null as string | null,
+        unreadWhileScrolled: 0,
+        selectionMode: false,
+        selectedMsgIds: new Set<number>(),
+        renderMetrics: { messagesMs: 0 },
+      };
+
+      const feed = createFeedController({
+        state,
+        dom: { messagesEl },
+        api: (url: string) => {
+          if (url.endsWith('/messages/read')) {
+            return new Promise<void>((resolve) => { resolveMarkRead = resolve; });
+          }
+          return new Promise((resolve, reject) => { pendingLoad.push({ resolve, reject }); });
+        },
+        fetchAvatarUrl: async () => null,
+        buildMessageElement: (m: { id: number; body: string }) => {
+          const el = makeNode('div');
+          el.className = 'msg-row';
+          el.textContent = m.body;
+          return el;
+        },
+        actions: {
+          renderChatList: () => { renderChatsCalls += 1; },
+          loadChats: () => {},
+          selectChat: async (id: number) => { state.currentChatId = id; },
+        },
+        openModal: () => {},
+        closeModal: () => {},
+        showToast: () => {},
+      });
+
+      // 1) markRead must clear unread_count for Chat 1 (where markRead started), NOT Chat 2
+      const markPromise = feed.markRead([10]);
+      state.currentChatId = 2;
+      resolveMarkRead();
+      await markPromise;
+      assert.equal(state.chats[0].unread_count, 0, 'Chat 1 unread count must be cleared');
+      assert.equal(state.chats[1].unread_count, 5, 'Chat 2 unread count must stay untouched');
+      assert.equal(renderChatsCalls, 1);
+
+      // 2) loadMessages: slow first response for the SAME chat must NOT overwrite fast second response
+      state.currentChatId = 1;
+      const p1 = feed.loadMessages(1);
+      const p2 = feed.loadMessages(1);
+      pendingLoad[1].resolve([{ id: 20, chat_id: 1, body: 'FRESH_MSG', sender_id: 1, created_at: '2026-12-29T10:00:00Z' }]);
+      await p2;
+      assert.equal(state.loadedMessages.map((m) => m.body).join(','), 'FRESH_MSG');
+      pendingLoad[0].resolve([{ id: 10, chat_id: 1, body: 'STALE_MSG', sender_id: 1, created_at: '2026-12-29T09:00:00Z' }]);
+      await p1;
+      assert.equal(state.loadedMessages.map((m) => m.body).join(','), 'FRESH_MSG', 'stale loadMessages response must be ignored');
+
+      // 3) jumpToChatMessage: switching away while history loads must NOT pollute new chat
+      state.loadedMessages = [];
+      const jumpPromise = feed.jumpToChatMessage(1, 50);
+      state.currentChatId = 2;
+      pendingLoad[2].resolve([{ id: 50, chat_id: 1, body: 'OLD_CHAT1', sender_id: 1, created_at: '2026-12-29T08:00:00Z' }]);
+      await jumpPromise;
+      assert.equal(state.loadedMessages.length, 0, 'stale jump history must not merge into Chat 2');
+
+      // 4) polls.js: clicking Option A locks sibling Option B to prevent double-vote race
+      const { createPollCardRenderer } = await import('../frontend/polls.js');
+      let voteCalls = 0;
+      let resolveVote!: (v: unknown) => void;
+      const renderPoll = createPollCardRenderer({
+        api: () => {
+          voteCalls += 1;
+          return new Promise((resolve) => { resolveVote = resolve; });
+        },
+        getCurrentChatId: () => 1,
+        getCurrentUser: () => ({ id: 1 }),
+        getCurrentChatInfo: () => ({ my_role: 'member' }),
+        showToast: () => {},
+      });
+      const pollCard = renderPoll({
+        poll: {
+          id: 7,
+          question: 'Pick one',
+          allows_multiple: false,
+          is_closed: false,
+          my_option_ids: [],
+          total_votes: 0,
+          total_voters: 0,
+          options: [{ id: 1, text: 'A', votes: 0 }, { id: 2, text: 'B', votes: 0 }],
+        },
+      });
+      const optBtns = pollCard.querySelectorAll('.poll-option-btn');
+      optBtns[0].click();
+      assert.equal(optBtns[0].disabled, true);
+      assert.equal(optBtns[1].disabled, true, 'sibling option button must disable while vote is in flight');
+      optBtns[1].click();
+      assert.equal(voteCalls, 1, 'second click while voting must not fire a duplicate POST /vote');
+      resolveVote({ poll: { id: 7, question: 'Pick one', allows_multiple: false, is_closed: false, my_option_ids: [1], total_votes: 1, total_voters: 1, options: [{ id: 1, text: 'A', votes: 1 }, { id: 2, text: 'B', votes: 0 }] } });
+      await new Promise((r) => setTimeout(r, 15));
+
+      for (const f of ['feed.js', 'polls.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 22: chat-header, message-item, voice, and chat-info-rail async race and cleanup guards', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevMR = Object.getOwnPropertyDescriptor(globalThis, 'MediaRecorder');
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const prevMO = Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver');
+    const prevCreateUrl = URL.createObjectURL;
+    type Deferred = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    const memStore = new Map<string, string>();
+    (globalThis as { document?: unknown }).document = {
+      ...doc,
+      title: 'Круг',
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    };
+    (globalThis as { window?: unknown }).window = { innerWidth: 1280, location: { href: 'http://localhost/' }, history: { replaceState: () => {} } };
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+      removeItem: (k: string) => { memStore.delete(k); },
+    };
+    try {
+      // 1) chat-header.js: loadChatsSeq drops stale list & selectChat catch ignores stale chatId
+      const { createChatController } = await import('../frontend/chat-header.js');
+      const chatPending = new Map<string, Deferred[]>();
+      const pushChatApi = (url: string) =>
+        new Promise((resolve, reject) => {
+          const arr = chatPending.get(url) || [];
+          arr.push({ resolve, reject });
+          chatPending.set(url, arr);
+        });
+      const loadedMsgsFor: number[] = [];
+      const hdrState = {
+        currentUser: { id: 1, role: 'member' },
+        currentChatId: 1 as number | null,
+        currentChatInfo: { id: 1, kind: 'group', members: [] } as { id: number; kind: string; members: unknown[]; muted?: boolean } | null,
+        chats: [] as Array<{ chat: { id: number; title: string } }>,
+        showArchived: 0,
+        activeFolder: 'all',
+        loadedMessages: [],
+        pinnedList: [],
+        activePinnedIdx: 0,
+        selectedMsgIds: new Set<number>(),
+        selectionMode: false,
+        chatLastReadAt: null as string | null,
+        thumbUrlCache: new Map<string, string>(),
+      };
+      const chatSearchInput = makeNode('input');
+      const hdrDom = {
+        folderTabButtons: [],
+        chatSearchInput,
+        chatlistEl: makeNode('div'),
+        mainEl: makeNode('main'),
+        appEl: makeNode('div'),
+        mobileBackBtn: makeNode('button'),
+        chatHeaderTitle: makeNode('div'),
+        chatHeaderMeta: makeNode('div'),
+        chatHeaderAvatar: makeNode('div'),
+        chatHeaderLeft: makeNode('div'),
+        msgInput: makeNode('textarea'),
+        pinnedBanner: makeNode('div'),
+        pinnedJumpBtn: makeNode('button'),
+        unpinBtn: makeNode('button'),
+        notifCountEl: makeNode('span'),
+        muteChatBtn: makeNode('button'),
+        pinChatBtn: makeNode('button'),
+        searchToggleBtn: makeNode('button'),
+        searchPanel: makeNode('div'),
+        searchInput: makeNode('input'),
+        searchCloseBtn: makeNode('button'),
+        membersBtn: makeNode('button'),
+        chatSettingsBtn: makeNode('button'),
+        newChatBtn: makeNode('button'),
+        notifBtn: makeNode('button'),
+      };
+      const chatCtrl = createChatController({
+        state: hdrState,
+        dom: hdrDom,
+        api: pushChatApi,
+        media: { fetchAvatarUrl: async () => null, fetchFileBlob: async () => new Blob() },
+        formatTime: () => '12:00',
+        localizeChatKind: (k: string) => k,
+        actions: {
+          renderChatList: () => {},
+          syncSelectionUi: () => {},
+          closeEmojiPicker: () => {},
+          hideMentionPopup: () => {},
+          autoResizeComposer: () => {},
+          updateComposerWriteAccess: () => {},
+          loadMessages: async (id: number) => { loadedMsgsFor.push(id); },
+          renderMessageWindow: () => {},
+          jumpToChatMessage: async () => {},
+          openLightbox: () => {},
+          setSelectionMode: () => {},
+          renderEmptyState: () => {},
+        },
+        openModal: () => {},
+        closeModal: () => {},
+        showToast: () => {},
+      });
+      chatSearchInput.value = 'a';
+      const lc1 = chatCtrl.loadChats();
+      chatSearchInput.value = 'b';
+      const lc2 = chatCtrl.loadChats();
+      chatPending.get('/chats/?archived=0&q=b')![0].resolve({ items: [{ chat: { id: 2, title: 'FRESH_CHAT' } }] });
+      await lc2;
+      chatPending.get('/chats/?archived=0&q=a')![0].resolve({ items: [{ chat: { id: 1, title: 'STALE_CHAT' } }] });
+      await lc1;
+      assert.equal(hdrState.chats.map((c) => c.chat.title).join(','), 'FRESH_CHAT', 'stale loadChats response must be dropped');
+
+      const sc1 = chatCtrl.selectChat(10);
+      hdrState.currentChatId = 20;
+      hdrState.currentChatInfo = { id: 20, kind: 'group', members: [] };
+      chatPending.get('/chats/10')![0].reject(new Error('network error'));
+      await sc1;
+      assert.equal(hdrState.currentChatInfo?.id, 20, 'rejected stale selectChat must not wipe new chatInfo');
+      assert.deepEqual(loadedMsgsFor, [], 'rejected stale selectChat must not trigger loadMessages for old chat');
+
+      // 2) message-item.js: edit modal onCleanup/closed guard & cross-chat reload guard
+      const { createMessageItemBuilder } = await import('../frontend/message-item.js');
+      let resolvePut!: (v: unknown) => void;
+      let editCloseCalls = 0;
+      let editReloadCalls = 0;
+      let editCleanup: (() => void) | null = null;
+      const editBody = makeNode('div');
+      const msgState = {
+        currentChatId: 1,
+        currentUser: { id: 1, role: 'member' },
+        currentChatInfo: { id: 1, my_role: 'member', members: [] },
+        chats: [],
+        selectionMode: false,
+        selectedMsgIds: new Set<number>(),
+        loadedMessages: [],
+        thumbUrlCache: new Map<string, string>(),
+      };
+      const builder = createMessageItemBuilder({
+        state: msgState,
+        dom: { replyText: makeNode('span'), replyBanner: makeNode('div'), msgInput: makeNode('textarea') },
+        api: (_url: string, opts?: { method?: string }) => {
+          if (opts?.method === 'PUT') return new Promise((resolve) => { resolvePut = resolve; });
+          return Promise.resolve({});
+        },
+        formatTime: () => '12:00',
+        canWriteInCurrentChat: () => true,
+        canPinInCurrentChat: () => false,
+        media: { fetchAvatarUrl: async () => null, fetchFileBlob: async () => new Blob(), loadInlineImageThumbnail: () => {}, downloadOrPreviewFile: () => {} },
+        actions: {
+          loadMessages: () => { editReloadCalls += 1; },
+          loadChats: () => {},
+          syncSelectionUi: () => {},
+          showUserProfile: () => {},
+          openLightboxForMessage: () => {},
+          setSelectionMode: () => {},
+          applyPinnedState: () => {},
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(editBody, (fn) => { editCleanup = fn; }),
+        closeModal: () => { editCloseCalls += 1; },
+        showToast: () => {},
+      });
+      const msgRow = builder.buildMessageElement({ id: 99, sender_id: 1, body: 'hi', created_at: '2026-12-29T10:00:00Z' });
+      const editBtn = msgRow.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Редактировать')!;
+      editBtn.click();
+      editBody.querySelector('.msg-edit-save-btn')!.click();
+      editCleanup!();
+      msgState.currentChatId = 2;
+      resolvePut({});
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(editCloseCalls, 0, 'closed edit modal must not call closeModal');
+      assert.equal(editReloadCalls, 0, 'edit resolving after chat switch must not reload new chat');
+
+      // 3) voice.js: cancel during getUserMedia stops tracks without starting MediaRecorder; detached player won't play
+      let trackStopped = 0;
+      let recorderConstructed = 0;
+      let resolveMic!: (v: unknown) => void;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { mediaDevices: { getUserMedia: () => new Promise((resolve) => { resolveMic = resolve; }) } },
+      });
+      Object.defineProperty(globalThis, 'MediaRecorder', {
+        configurable: true,
+        value: class FakeMR {
+          static isTypeSupported() { return false; }
+          constructor() { recorderConstructed += 1; }
+        },
+      });
+      const { createVoiceRecorder, buildVoicePlayerElement } = await import('../frontend/voice.js');
+      const rec = createVoiceRecorder({ onTick: () => {}, onFinish: () => {}, onCancel: () => {}, onError: () => {} });
+      const startPromise = rec.start();
+      rec.cancel();
+      resolveMic({ getTracks: () => [{ stop: () => { trackStopped += 1; } }] });
+      await startPromise;
+      assert.equal(trackStopped, 1, 'mic tracks must stop if cancelled while getUserMedia is pending');
+      assert.equal(recorderConstructed, 0, 'MediaRecorder must not start after cancel during getUserMedia');
+
+      let playCalls = 0;
+      let resolveBlob!: (v: Blob) => void;
+      URL.createObjectURL = () => 'blob:fake-voice';
+      Object.defineProperty(globalThis, 'Audio', {
+        configurable: true,
+        value: class FakeAudio {
+          paused = true;
+          ended = false;
+          playbackRate = 1;
+          duration = 5;
+          currentTime = 0;
+          preload = '';
+          addEventListener() {}
+          play() { playCalls += 1; return Promise.resolve(); }
+          pause() { this.paused = true; }
+        },
+      });
+      const vPlayer = buildVoicePlayerElement({
+        file: { id: 501 },
+        durationSec: 5,
+        fetchFileBlob: () => new Promise<Blob>((resolve) => { resolveBlob = resolve; }),
+        thumbUrlCache: new Map<string, string>(),
+        showToast: () => {},
+      }) as unknown as FakeNode & { isConnected?: boolean };
+      vPlayer.isConnected = true;
+      vPlayer.querySelector('.voice-play-btn')!.click();
+      vPlayer.isConnected = false;
+      resolveBlob(new Blob(['a']));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(playCalls, 0, 'detached voice player must not start playing after blob loads');
+
+      // 4) chat-info-rail.js: MutationObserver microtask batching & disconnected guard
+      let observerCb: (() => void) | null = null;
+      Object.defineProperty(globalThis, 'MutationObserver', {
+        configurable: true,
+        value: class FakeMO {
+          constructor(cb: () => void) { observerCb = cb; }
+          observe() {}
+          disconnect() {}
+        },
+      });
+      const railNodes = new Map<string, FakeNode & { isConnected?: boolean }>();
+      const mkRailId = (tag: string, id: string) => {
+        const n = makeNode(tag) as FakeNode & { isConnected?: boolean };
+        n.id = id;
+        n.isConnected = true;
+        railNodes.set(id, n);
+        return n;
+      };
+      const railEl = mkRailId('aside', 'chatInfoRail');
+      mkRailId('main', 'main');
+      const rTitle = mkRailId('div', 'chatHeaderTitle');
+      rTitle.textContent = 'Init';
+      mkRailId('div', 'chatHeaderMeta');
+      const rInfoTitle = mkRailId('div', 'infoRailTitle');
+      const railDoc = {
+        ...doc,
+        documentElement: makeNode('html'),
+        getElementById: (id: string) => railNodes.get(id) ?? null,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+      };
+      const { initChatInfoRail } = await import('../frontend/chat-info-rail.js');
+      initChatInfoRail(railDoc as unknown as Document, { state: { chats: [], loadedMessages: [] } });
+      assert.equal(rInfoTitle.textContent, 'Init');
+      rTitle.textContent = 'Batched';
+      observerCb!();
+      observerCb!();
+      assert.equal(rInfoTitle.textContent, 'Init', 'MutationObserver sync must be microtask-batched');
+      await new Promise<void>((r) => queueMicrotask(r));
+      assert.equal(rInfoTitle.textContent, 'Batched');
+      railEl.isConnected = false;
+      rTitle.textContent = 'AfterDetach';
+      observerCb!();
+      await new Promise<void>((r) => queueMicrotask(r));
+      assert.equal(rInfoTitle.textContent, 'Batched', 'disconnected rail must skip queued syncRail');
+
+      for (const f of ['chat-header.js', 'message-item.js', 'voice.js', 'chat-info-rail.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      URL.createObjectURL = prevCreateUrl;
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+      if (prevMR) Object.defineProperty(globalThis, 'MediaRecorder', prevMR);
+      if (prevAudio) Object.defineProperty(globalThis, 'Audio', prevAudio);
+      if (prevMO) Object.defineProperty(globalThis, 'MutationObserver', prevMO);
+    }
+  });
+
 });
+
+
 
 
 

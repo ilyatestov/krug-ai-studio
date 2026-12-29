@@ -1,14 +1,7 @@
 import { setButtonIcon } from '../icons.js';
 import { isAccessDeniedError, wireInlineConfirm } from '../ui.js';
 
-export const WORKSPACE_COLORS = [
-  '#2563eb',
-  '#16a34a',
-  '#7c3aed',
-  '#d97706',
-  '#dc2626',
-  '#0891b2',
-];
+export const WORKSPACE_COLORS = ['#2563eb', '#16a34a', '#7c3aed', '#d97706', '#dc2626', '#0891b2'];
 
 function pluralizeRu(count, one, few, many) {
   const abs = Math.abs(Number(count) || 0);
@@ -29,14 +22,7 @@ export function formatWorkspaceCount(count, kind = 'chats') {
 }
 
 export async function openWorkspacesModal({
-  state,
-  api,
-  openModal,
-  showToast,
-  onSelectWorkspace,
-  onWorkspacesChanged,
-  onOpenWorkspaceMedia,
-  onOpenWorkspaceWiki,
+  state, api, openModal, showToast, onSelectWorkspace, onWorkspacesChanged, onOpenWorkspaceMedia, onOpenWorkspaceWiki,
 }) {
   let workspaces = [];
   let selectedDetail = null;
@@ -59,11 +45,16 @@ export async function openWorkspacesModal({
     return;
   }
 
-  openModal('Рабочие пространства', (body) => {
+  openModal('Рабочие пространства', (body, onCleanup) => {
     const root = document.createElement('div');
     root.className = 'ws-modal-view';
+    let closed = false;
+    let detailSeq = 0;
+    let refreshSeq = 0;
 
     const renderListView = () => {
+      if (closed) return;
+      detailSeq += 1;
       root.innerHTML = '';
 
       const allRow = document.createElement('button');
@@ -118,18 +109,21 @@ export async function openWorkspacesModal({
           manageBtn.className = 'secondary sm ws-card-manage-btn';
           manageBtn.textContent = 'Открыть';
           manageBtn.addEventListener('click', async () => {
-            if (manageBtn.disabled) return;
+            if (manageBtn.disabled || closed) return;
             manageBtn.disabled = true;
+            const reqSeq = ++detailSeq;
             try {
               const res = await api(`/workspaces/${ws.id}`);
+              if (closed || reqSeq !== detailSeq) return;
               selectedDetail = res?.workspace || null;
               if (selectedDetail) renderDetailView();
               else manageBtn.disabled = false;
             } catch (err) {
+              if (closed || reqSeq !== detailSeq) return;
               showToast(err?.message || 'Не удалось открыть пространство');
               if (isAccessDeniedError(err)) {
                 await loadList().catch(() => {});
-                if (root.isConnected) renderListView();
+                if (!closed && reqSeq === detailSeq && root.isConnected) renderListView();
               } else manageBtn.disabled = false;
             }
           });
@@ -543,24 +537,24 @@ export async function openWorkspacesModal({
     };
 
     const refresh = async () => {
-      if (!root.isConnected) return;
+      if (closed || !root.isConnected) return;
+      const mySeq = ++refreshSeq;
       try {
         await loadList();
+        if (closed || mySeq !== refreshSeq || !root.isConnected) return;
         if (selectedDetail) {
-          const exists = workspaces.some((w) => w.id === selectedDetail.id);
-          if (!exists) {
+          if (!workspaces.some((w) => w.id === selectedDetail.id)) {
             selectedDetail = null;
             renderListView();
           } else {
             const fresh = await api(`/workspaces/${selectedDetail.id}`);
+            if (closed || mySeq !== refreshSeq || !root.isConnected) return;
             selectedDetail = fresh?.workspace || null;
-            if (root.isConnected) renderDetailView();
+            renderDetailView();
           }
-        } else if (root.isConnected) {
-          renderListView();
-        }
+        } else renderListView();
       } catch (err) {
-        if (selectedDetail && isAccessDeniedError(err)) {
+        if (!closed && mySeq === refreshSeq && selectedDetail && isAccessDeniedError(err)) {
           selectedDetail = null;
           showToast(err?.message || 'Доступ к пространству изменён');
           if (root.isConnected) renderListView();
@@ -568,12 +562,16 @@ export async function openWorkspacesModal({
       }
     };
 
+    if (typeof onCleanup === 'function') {
+      onCleanup(() => {
+        closed = true;
+        detailSeq += 1;
+        refreshSeq += 1;
+        if (state.activeWorkspaceModal?.refresh === refresh) state.activeWorkspaceModal = null;
+      });
+    }
     renderListView();
     body.appendChild(root);
-
-    state.activeWorkspaceModal = {
-      isOpen: () => root.isConnected,
-      refresh,
-    };
+    state.activeWorkspaceModal = { isOpen: () => !closed && root.isConnected, refresh };
   });
 }

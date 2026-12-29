@@ -169,6 +169,7 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     if (typeof onOpenWorkspaces === 'function') onOpenWorkspaces();
     else documentRef.getElementById('workspaceManageBtn')?.click();
   });
+  let pendingTasksTimer = null;
   const openTasksSmart = () => {
     if (state?.currentChatId) {
       setActiveRailButton('railTasksBtn');
@@ -180,11 +181,12 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     if (firstChat) {
       setActiveRailButton('railTasksBtn');
       firstChat.click();
-      setTimeout(() => {
-        if (state?.currentChatId) {
-          if (typeof onOpenTasks === 'function') onOpenTasks();
-          else documentRef.getElementById('tasksBtn')?.click();
-        }
+      if (pendingTasksTimer) clearTimeout(pendingTasksTimer);
+      pendingTasksTimer = setTimeout(() => {
+        pendingTasksTimer = null;
+        if (rail.isConnected === false || !state?.currentChatId) return;
+        if (typeof onOpenTasks === 'function') onOpenTasks();
+        else documentRef.getElementById('tasksBtn')?.click();
       }, 280);
     } else {
       showToast('Сначала создайте или выберите чат');
@@ -408,7 +410,17 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
   syncRail();
 
   if (typeof MutationObserver === 'function') {
-    const obs = new MutationObserver(syncRail);
+    let syncQueued = false;
+    const scheduleSync = () => {
+      if (syncQueued) return;
+      syncQueued = true;
+      queueMicrotask(() => {
+        syncQueued = false;
+        if (rail.isConnected === false) return;
+        syncRail();
+      });
+    };
+    const obs = new MutationObserver(scheduleSync);
     obs.observe(mainEl, { attributes: true, attributeFilter: ['class'] });
     obs.observe(headerTitle, { childList: true, characterData: true, subtree: true });
     obs.observe(headerMeta, { childList: true, characterData: true, subtree: true });
@@ -426,6 +438,7 @@ export function initChatInfoRail(documentRef = globalThis.document, ctx = {}) {
     workspaceSelectEl?.addEventListener?.('change', syncWorkspaceButton);
     if (modalBackdrop) {
       const modalObs = new MutationObserver(() => {
+        if (rail.isConnected === false) return;
         const isClosed =
           modalBackdrop.getAttribute('aria-hidden') === 'true' || modalBackdrop.style.display === 'none';
         if (isClosed) {

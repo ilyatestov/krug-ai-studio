@@ -42,6 +42,17 @@
 11. **Этап 19 (защита от поздних закрытий/повторных открытий и двойной пересылки в модалках Уведомлений / Отложенных / E2EE / Пересылки-Приглашений-Опросов)**:
    - `frontend/modals/notif-modal.js`: `try/catch` с тостом при сбое `loadNotifications()`, `onCleanup`/`closed` перед `closeModal()`.
    - `frontend/modals/scheduled-modals.js`, `frontend/modals/e2ee-modals.js`, `frontend/modals/chat-actions.js`: `onCleanup`/`closed` вокруг всех `closeModal()`/`openModal()` после `await` и защита от двойной пересылки (`forwarding`). Поведенческий тест **#45**.
+12. **Этап 20 (завершение полного аудита `frontend/modals/`: Профиль / Быстрый переход / Рабочие пространства)**:
+   - `frontend/modals/user-modals.js` (`550L`): `onCleanup`/`closed` для `openUserProfileModal`, сохранения настроек, вложенных 2FA-окон и `claim-admin` (закрытый профиль больше не открывает окно 2FA).
+   - `frontend/modals/search-help.js` (`503L`) и `frontend/modals/workspace-modals.js` (`577L`): защита перехода в личный чат после закрытия, `detailSeq`/`refreshSeq` и очистка `state.activeWorkspaceModal = null` в `onCleanup`. Поведенческий тест **#46**.
+13. **Этап 21 (защита от межчатовых гонок в ленте сообщений и двойного голосования в опросах)**:
+   - `frontend/feed.js` (`509L`): фиксация `chatId` до `await` в `markRead`, `loadOlderMessages` (+ блокировка `loadingOlder`), `jumpToChatMessage` и массовом удалении + `loadSeq` в `loadMessages` (старый ответ того же чата больше не перетирает свежий).
+   - `frontend/polls.js` (`141L`): блокировка всех вариантов ответа на время отправки голоса и проверка `getCurrentChatId()` после `await`. Поведенческий тест **#47**.
+14. **Этап 22 (асинхронная защита заголовка чата, карточек сообщений, голосовых и боковой панели)**:
+   - `frontend/chat-header.js` (`566L`): `loadChatsSeq` против устаревших ответов поиска/фильтра списка, защита `catch` и `loadMessages` в `selectChat`, фиксация `chatId` в `mute`, `unpin`, `sharedMediaBtn` и `pinnedListBtn`.
+   - `frontend/message-item.js` (`571L`): фиксация `chatId` в реакциях, закрепе, редактировании (+ `onCleanup`/`closed`), истории изменений и удалении.
+   - `frontend/voice.js` (`389L`): блокировка `starting` и остановка дорожек при отмене во время ожидания `getUserMedia`, защита от старта/перемотки отсоединённого плеера (`isConnected === false`).
+   - `frontend/chat-info-rail.js` (`453L`): отмена накопленного `pendingTasksTimer` и микрозадачная группировка `MutationObserver` (`scheduleSync`) с проверкой `isConnected`. Поведенческий тест **#48**.
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -76,7 +87,7 @@
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
 - **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS.
 - **Мелочь на потом**: CSS-переменная `--me-bg` объявлена в `styles.css`, но везде используется `--me-bg-grad` (оставил без правок до ревью).
-- **Тесты и сборка**: `npm test` **`247/247`** (`63` suites, `0` fail), `tests/ux_ui_audit_fixes.test.ts` **`45/45`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные.
+- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`48/48`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `250` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
 
 ## 4. Следующие шаги
 

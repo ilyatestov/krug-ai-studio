@@ -6,7 +6,7 @@
 
 - **Service Worker**: `frontend/sw.js` → `CACHE_NAME = 'krug-shell-v55'` (поднят в Этапе 7 по явному запросу пользователя).
 - **Модульность**: `53` JS-файлов в `frontend/`, каждый `<= 580` строк.
-- **Тесты и проверки**: `npm test` `247/247` (`63` suites), `tests/ux_ui_audit_fixes.test.ts` `45/45`, `tests/i18n.test.ts` `5/5`, `npm run build` и `npm run lint` зелёные.
+- **Тесты и проверки**: `tests/ux_ui_audit_fixes.test.ts` `48/48`, `tests/i18n.test.ts` `5/5`, `npm run build` и `npm run lint` зелёные (полный `npm test` — `250` тестов; `tests/perf.test.ts` чувствителен к нагрузке CPU).
 - **Адаптивность и темы**: `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → `12/12` проверок переполнения: `overflowCount: 0`.
 - **Чистота CSS**: нативный `color-scheme: light` / `dark`, общие токены `--accent-teal` / `--teal-soft`, единые заголовки секций/карточек (`.modal-section-heading`, `.card-item-title`), нецелевых `createElement('b')` и статических inline-отступов в `frontend/` не осталось (кроме стилизованных `.ws-section* > b` и динамических runtime-стилей).
 
@@ -30,6 +30,9 @@
 | 17 | Реальная отмена загрузки файлов (`AbortController` + `#uploadCancelBtn` + защита `uploadHideTimer`) и защита от гонок + счётчик `#searchResultCount` (`Найдено: N` / `Found: N`) в поиске по чату | `ui.js`, `composer.js`, `state.js`, `index.html`, `styles.css`, `i18n.js`, `i18n-dict.js` | #43 |
 | 18 | Защита от гонок и `onCleanup` в модалках Организаций, Вебхуков и AI + мобильный E2E-сценарий Playwright `390×844` (подсказки входа, `RU`/`EN`, `?`, поиск, отмена загрузки, overflow `dark`/`light`) | `modals/org-modals.js`, `modals/bot-modals.js`, `modals/ai-modals.js`, `tests/e2e/krug.e2e.spec.ts` | #44 |
 | 19 | Обработка ошибок и `onCleanup`/`closed` в модалках Уведомлений, Отложенных, E2EE и Пересылки/Приглашений/Опросов + блокировка двойной пересылки | `modals/notif-modal.js`, `modals/scheduled-modals.js`, `modals/e2ee-modals.js`, `modals/chat-actions.js` | #45 |
+| 20 | Завершение полного покрытия `frontend/modals/`: `onCleanup`/`closed` в Профиле и 2FA, Быстром переходе и Рабочих пространствах (`detailSeq`/`refreshSeq` + очистка `activeWorkspaceModal`) | `modals/user-modals.js`, `modals/search-help.js`, `modals/workspace-modals.js` | #46 |
+| 21 | Защита от межчатовых гонок в ленте (`markRead`, `loadOlderMessages`, `loadSeq`, `jumpToChatMessage`, массовое удаление) и блокировка двойного голосования в опросах | `feed.js`, `polls.js` | #47 |
+| 22 | Защита от асинхронных гонок в заголовке чата (`loadChatsSeq`, `selectChat`, `mute`, `unpin`, модальные колбэки), карточках сообщений (`chatId` + `onCleanup`/`closed` в редактировании), голосовых (отмена во время `getUserMedia`, отсоединённый плеер) и боковой панели (дедупликация таймера задач, микрозадачный батчинг `MutationObserver`) | `chat-header.js`, `message-item.js`, `voice.js`, `chat-info-rail.js` | #48 |
 
 *(Этапы 5–9 внутренней полировки AI Studio поверх зеркала `krug-ai-studio`; не путать с ранним черновиком переноса `32f664cd` в `GPT_HANDOFF.md` §0M.)*
 

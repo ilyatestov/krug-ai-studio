@@ -27,6 +27,8 @@ export function createPollCardRenderer({
     optsWrap.className = 'poll-options';
     const mySet = new Set(Array.isArray(poll.my_option_ids) ? poll.my_option_ids : []);
     const totalVotes = Number(poll.total_votes || 0);
+    let voting = false;
+    const optionButtons = [];
 
     for (const opt of poll.options || []) {
       const selected = mySet.has(opt.id);
@@ -54,10 +56,12 @@ export function createPollCardRenderer({
       row.append(label, stats);
 
       btn.append(progress, row);
+      optionButtons.push(btn);
       btn.addEventListener('click', async () => {
         const currentChatId = getCurrentChatId();
-        if (poll.is_closed || !currentChatId || btn.disabled) return;
-        btn.disabled = true;
+        if (poll.is_closed || !currentChatId || voting || btn.disabled) return;
+        voting = true;
+        optionButtons.forEach((b) => { b.disabled = true; });
         const nextIds = poll.allows_multiple
           ? mySet.has(opt.id)
             ? Array.from(mySet).filter((id) => id !== opt.id)
@@ -70,14 +74,18 @@ export function createPollCardRenderer({
             method: 'POST',
             body: JSON.stringify({ option_ids: nextIds }),
           });
+          if (getCurrentChatId() !== currentChatId) return;
           if (res && res.poll) {
             m.poll = res.poll;
             card.replaceWith(buildPollCardElement(m));
           } else {
-            btn.disabled = false;
+            voting = false;
+            optionButtons.forEach((b) => { b.disabled = Boolean(poll.is_closed); });
           }
         } catch (err) {
-          btn.disabled = false;
+          voting = false;
+          if (getCurrentChatId() !== currentChatId) return;
+          optionButtons.forEach((b) => { b.disabled = Boolean(poll.is_closed); });
           showToast(err?.message || 'Не удалось проголосовать');
         }
       });

@@ -98,12 +98,12 @@ describe('PostgreSQL Wiki repository', { skip: !enabled }, () => {
     assert.equal(restored?.content, 'v1');
     assert.equal(restored?.version, 3);
 
-    assert.equal(await deleteWikiPageFromPostgres(workspaceA, root.id), true);
+    assert.equal(await deleteWikiPageFromPostgres(workspaceA, root.id, userId), true);
     assert.equal((await getWikiPageFromPostgres(workspaceA, root.id)), null);
     const remaining = await listWikiPagesFromPostgres(workspaceA);
     assert.equal(remaining.length, 1);
     assert.equal(remaining[0]?.parent_id, null);
-    assert.equal(await deleteWikiPageFromPostgres(workspaceA, root.id), false);
+    assert.equal(await deleteWikiPageFromPostgres(workspaceA, root.id, userId), false);
     assert.equal(await listWikiRevisionsFromPostgres(workspaceA, root.id), null);
   });
 

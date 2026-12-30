@@ -42,6 +42,25 @@ async function request(
   return { status: response.status, json, cacheControl: response.headers.get('cache-control') };
 }
 
+async function waitForLockWait(queryPattern: string, minimumCount = 1): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const waiting = await pool.query(
+      `SELECT pid FROM pg_stat_activity
+       WHERE datname = current_database()
+         AND state = 'active'
+         AND wait_event_type = 'Lock'
+         AND query ILIKE $1
+         AND pid <> pg_backend_pid()
+       LIMIT $2`,
+      [`%${queryPattern}%`, minimumCount]
+    );
+    if ((waiting.rowCount ?? 0) >= minimumCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`Timed out waiting for ${minimumCount} database lock wait(s) matching ${queryPattern}`);
+}
+
 async function registerUser(username: string): Promise<{ token: string; userId: number }> {
   const password = 'StrongPassword123!';
   const registered = await request('POST', '/auth/register', { body: { username, password } });
@@ -660,6 +679,71 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     });
     assert.equal(wikiMarkdownExport.status, 200, JSON.stringify(wikiMarkdownExport.json));
     assert.match(wikiMarkdownExport.json?.raw ?? '', /ACL boundary v2/);
+
+    const wikiReadLockClient = await pool.connect();
+    try {
+      await wikiReadLockClient.query('BEGIN');
+      await wikiReadLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const wikiReads = [
+        request('GET', `/workspaces/${workspaceId}/wiki`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/export?format=json`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}/export?format=json`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}/revisions`, { token: member.token }),
+      ];
+      await waitForLockWait('wiki-read-member-acl-lock', wikiReads.length);
+      await wikiReadLockClient.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, member.userId]
+      );
+      await wikiReadLockClient.query('COMMIT');
+      const revokedReads = await Promise.all(wikiReads);
+      assert.deepEqual(revokedReads.map((result) => result.status), [403, 403, 403, 403, 403]);
+    } finally {
+      await wikiReadLockClient.query('ROLLBACK').catch(() => {});
+      wikiReadLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
+
+    const wikiWriteLockClient = await pool.connect();
+    try {
+      await wikiWriteLockClient.query('BEGIN');
+      await wikiWriteLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const revokeMember = request('DELETE', `/workspaces/${workspaceId}/members/${member.userId}`, {
+        token: owner.token,
+      });
+      await waitForLockWait('workspace_members');
+      const revokedMemberWrite = request('PUT', `/workspaces/${workspaceId}/wiki/${wikiPageId}`, {
+        token: member.token,
+        body: { content: 'must not update after workspace access is revoked' },
+      });
+      await waitForLockWait('FROM public.workspaces WHERE id');
+      await wikiWriteLockClient.query('COMMIT');
+      const [revokeResult, writeResult] = await Promise.all([revokeMember, revokedMemberWrite]);
+      assert.equal(revokeResult.status, 200, JSON.stringify(revokeResult.json));
+      assert.equal(writeResult.status, 403, JSON.stringify(writeResult.json));
+      const pageAfterRevokedWrite = await pool.query(
+        'SELECT content FROM public.wiki_pages WHERE id = $1',
+        [wikiPageId]
+      );
+      assert.equal(pageAfterRevokedWrite.rows[0]?.content, 'Workspace-only page updated');
+    } finally {
+      await wikiWriteLockClient.query('ROLLBACK').catch(() => {});
+      wikiWriteLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
 
     const restoredWikiPage = await request(
       'POST',

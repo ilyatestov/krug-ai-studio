@@ -7,7 +7,7 @@ test.describe('Krug E2E Flows', () => {
     const suffix = Date.now().toString(36);
     const username = `e2e_${suffix}`;
 
-    await page.goto('/');
+    await page.goto('/?lang=ru');
     await expect(page.locator('#auth')).toBeVisible();
 
     // Register & auto-login

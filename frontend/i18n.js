@@ -22,9 +22,12 @@ const CIS_TZ_PREFIXES = [
 const HAS_CYRILLIC = /[А-Яа-яЁё]/;
 const TRANSLATABLE_ATTRS = ['placeholder', 'title', 'aria-label'];
 
-// Stores original Russian values so RU -> EN -> RU restores exact source copy.
+// Stores original Russian values and last translated output so RU -> EN -> RU restores exact
+// source copy while dynamic runtime updates replace stale cached originals cleanly.
 const origTextMap = new WeakMap();
+const lastTranslatedTextMap = new WeakMap();
 const origAttrMap = new WeakMap();
+const lastTranslatedAttrMap = new WeakMap();
 
 let activeLang = 'ru';
 let observer = null;
@@ -226,22 +229,25 @@ function translateTextNode(node, lang) {
   if (lang === 'en') {
     const current = node.nodeValue || '';
     if (!HAS_CYRILLIC.test(current)) return;
-    if (!origTextMap.has(node)) {
+    if (!origTextMap.has(node) || current !== lastTranslatedTextMap.get(node)) {
       origTextMap.set(node, current);
     }
     const source = origTextMap.get(node);
     const next = translatePhrase(source, 'en');
+    lastTranslatedTextMap.set(node, next);
     if (next !== current) node.nodeValue = next;
   } else if (origTextMap.has(node)) {
     const original = origTextMap.get(node);
     if (node.nodeValue !== original) node.nodeValue = original;
     origTextMap.delete(node);
+    lastTranslatedTextMap.delete(node);
   }
 }
 
 function translateAttributes(el, lang) {
   if (!el || el.nodeType !== 1 || typeof el.getAttribute !== 'function') return;
   let stored = origAttrMap.get(el);
+  let lastTrans = lastTranslatedAttrMap.get(el);
   for (const attr of TRANSLATABLE_ATTRS) {
     const val = el.getAttribute(attr);
     if (lang === 'en') {
@@ -250,12 +256,18 @@ function translateAttributes(el, lang) {
         stored = {};
         origAttrMap.set(el, stored);
       }
-      if (!(attr in stored)) stored[attr] = val;
+      if (!lastTrans) {
+        lastTrans = {};
+        lastTranslatedAttrMap.set(el, lastTrans);
+      }
+      if (!(attr in stored) || val !== lastTrans[attr]) stored[attr] = val;
       const next = translatePhrase(stored[attr], 'en');
+      lastTrans[attr] = next;
       if (next !== val) el.setAttribute(attr, next);
     } else if (stored && attr in stored) {
       if (val !== stored[attr]) el.setAttribute(attr, stored[attr]);
       delete stored[attr];
+      if (lastTrans) delete lastTrans[attr];
     }
   }
 }

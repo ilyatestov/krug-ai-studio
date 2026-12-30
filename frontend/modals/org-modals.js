@@ -238,10 +238,13 @@ export async function openOrganizationsModal({
           retBtn.disabled = true;
           try {
             const res = await api(`/orgs/${org.id}/retention/apply`, { method: 'POST' });
+            if (closed || seq !== detailSeq) return;
             showToast(`Удалено устаревших сообщений: ${res.removed_messages || 0}`);
             await refreshSelectedOrg(org.id);
+            if (closed || seq !== detailSeq) return;
             await renderDetail();
           } catch (err) {
+            if (closed || seq !== detailSeq) return;
             showToast(err?.message || 'Не удалось применить политику хранения');
             retBtn.disabled = false;
           }
@@ -277,11 +280,14 @@ export async function openOrganizationsModal({
           wireInlineConfirm(rmBtn, 'Удалить', 'Точно удалить?', async () => {
             try {
               await api(`/orgs/${org.id}/members/${m.user_id}`, { method: 'DELETE' });
+              if (closed || seq !== detailSeq) return true;
               showToast(`Участник @${m.username} удалён`);
               await refreshSelectedOrg(org.id);
+              if (closed || seq !== detailSeq) return true;
               await renderDetail();
               return true;
             } catch (err) {
+              if (closed || seq !== detailSeq) return false;
               showToast(err?.message || 'Не удалось удалить участника');
               return false;
             }
@@ -334,10 +340,12 @@ export async function openOrganizationsModal({
               method: 'POST',
               body: JSON.stringify({ username, role: roleSel.value }),
             });
+            if (closed || seq !== detailSeq) return;
             selectedOrg = res?.organization || selectedOrg;
             showToast(`Участник @${username} добавлен`);
             await renderDetail();
           } catch (err) {
+            if (closed || seq !== detailSeq) return;
             showToast(err?.message || 'Не удалось добавить участника');
             addBtn.disabled = false;
           }
@@ -382,10 +390,12 @@ export async function openOrganizationsModal({
               unlinkBtn.disabled = true;
               try {
                 const res = await api(`/orgs/${org.id}/workspaces/${ws.id}`, { method: 'DELETE' });
+                if (closed || seq !== detailSeq) return;
                 selectedOrg = res?.organization || selectedOrg;
                 showToast('Пространство отвязано');
                 await renderDetail();
               } catch (err) {
+                if (closed || seq !== detailSeq) return;
                 showToast(err?.message || 'Не удалось отвязать пространство');
                 unlinkBtn.disabled = false;
               }
@@ -427,10 +437,12 @@ export async function openOrganizationsModal({
                   method: 'POST',
                   body: JSON.stringify({ workspace_id: workspaceId }),
                 });
+                if (closed || seq !== detailSeq) return;
                 selectedOrg = res?.organization || selectedOrg;
                 showToast('Пространство привязано');
                 await renderDetail();
               } catch (err) {
+                if (closed || seq !== detailSeq) return;
                 showToast(err?.message || 'Не удалось привязать пространство');
                 linkBtn.disabled = false;
               }
@@ -503,11 +515,13 @@ export async function openOrganizationsModal({
                 method: 'POST',
                 body: JSON.stringify({ user_id: targetUserId }),
               });
+              if (closed || seq !== detailSeq) return true;
               selectedOrg = res?.organization || selectedOrg;
               showToast('Владение организацией передано');
               await renderDetail();
               return true;
             } catch (err) {
+              if (closed || seq !== detailSeq) return false;
               showToast(err?.message || 'Не удалось передать владение');
               return false;
             }
@@ -532,12 +546,13 @@ export async function openOrganizationsModal({
         wireInlineConfirm(delBtn, 'Удалить организацию', 'Подтвердить удаление организации', async () => {
           try {
             await api(`/orgs/${org.id}`, { method: 'DELETE' });
+            if (closed || seq !== detailSeq) return true;
             showToast('Организация удалена');
-            if (closed) return true;
             closeModal();
             openOrganizationsModal({ api, formatTime, openModal, closeModal, showToast });
             return true;
           } catch (err) {
+            if (closed || seq !== detailSeq) return false;
             showToast(err?.message || 'Не удалось удалить организацию');
             return false;
           }

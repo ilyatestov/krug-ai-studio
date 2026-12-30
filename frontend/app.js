@@ -447,7 +447,7 @@ if (dom.workspaceManageBtn) {
           workspaces: state.workspaces,
           api,
           fetchFileBlob: media.fetchFileBlob,
-          thumbUrlCache: media.thumbUrlCache,
+          thumbUrlCache: state.thumbUrlCache,
           formatTime,
           openModal,
           closeModal,
@@ -559,7 +559,7 @@ initChatInfoRail(document, {
     if (ws) {
       void openWorkspaceMediaModal({
         workspaceId: ws.id, workspaceName: ws.name, workspaces: state.workspaces, api,
-        fetchFileBlob: media.fetchFileBlob, thumbUrlCache: media.thumbUrlCache,
+        fetchFileBlob: media.fetchFileBlob, thumbUrlCache: state.thumbUrlCache,
         formatTime, openModal, closeModal, showToast,
         onOpenLightbox: lightbox.openLightbox,
         onJumpToChatMessage: (chatId, msgId) => void feed.jumpToChatMessage(chatId, msgId),

@@ -149,7 +149,7 @@ export function createAuthController({
     }
   }
 
-  async function initSession() {
+  async function initSession({ preferredTheme = null } = {}) {
     const seq = ++sessionSeq;
     try {
       const sess = await api('/auth/session');
@@ -164,9 +164,14 @@ export function createAuthController({
       }
       state.currentUser = sess.user;
       onSyncToken(getToken() || '');
-      if (state.currentUser.theme && (state.currentUser.theme === 'light' || state.currentUser.theme === 'dark')) {
-        document.documentElement.setAttribute('data-theme', state.currentUser.theme);
-        localStorage.setItem('krug_theme', state.currentUser.theme);
+      const resolvedTheme =
+        preferredTheme === 'light' || preferredTheme === 'dark'
+          ? preferredTheme
+          : state.currentUser.theme;
+      if (resolvedTheme === 'light' || resolvedTheme === 'dark') {
+        state.currentUser.theme = resolvedTheme;
+        document.documentElement.setAttribute('data-theme', resolvedTheme);
+        localStorage.setItem('krug_theme', resolvedTheme);
         updateThemeIcon();
       }
       showApp();
@@ -218,6 +223,9 @@ export function createAuthController({
     if (dom.regBtn) dom.regBtn.disabled = true;
     if (dom.googleLoginBtn) dom.googleLoginBtn.disabled = true;
     try {
+      const preferredTheme = isRegister
+        ? (document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark')
+        : null;
       if (isRegister) {
         await api('/auth/register', {
           method: 'POST',
@@ -234,10 +242,18 @@ export function createAuthController({
       });
       setToken(data.token);
       onSyncToken(data.token || '');
+      if (preferredTheme) {
+        try {
+          await api('/users/me/theme', {
+            method: 'PUT',
+            body: JSON.stringify({ theme: preferredTheme }),
+          });
+        } catch {}
+      }
       dom.pInput.value = '';
       dom.totpInput.value = '';
       dom.totpWrap.classList.add('hidden');
-      await initSession();
+      await initSession(preferredTheme ? { preferredTheme } : undefined);
     } catch (err) {
       if (err.data && err.data.two_factor_required) {
         dom.totpWrap.classList.remove('hidden');

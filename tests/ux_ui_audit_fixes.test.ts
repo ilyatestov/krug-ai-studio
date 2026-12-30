@@ -4429,6 +4429,276 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 27: Workspace Media passes state.thumbUrlCache (not undefined media.thumbUrlCache), guards detached tiles, and cleans unused --me-bg + visual polish', async () => {
+    const appSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'app.js'), 'utf8');
+    assert.doesNotMatch(appSrc, /media\.thumbUrlCache/, 'app.js must never pass undefined media.thumbUrlCache');
+    const wsMediaMatches = appSrc.match(/thumbUrlCache:\s*state\.thumbUrlCache/g) || [];
+    assert.ok(wsMediaMatches.length >= 2, 'both openWorkspaceMediaModal callers must pass state.thumbUrlCache');
+
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevCreateUrl = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:ws-tile';
+    try {
+      const { doc, makeNode } = createFakeDom();
+      (globalThis as { document?: unknown }).document = doc;
+      const { openWorkspaceMediaModal } = await import('../frontend/modals/media-modals.js');
+
+      let resolveBlob!: (v: unknown) => void;
+      const body = makeNode('div');
+      await openWorkspaceMediaModal({
+        workspaceId: 5,
+        workspaceName: 'Ops',
+        api: async () => ({
+          counts: { media: 1, files: 0, voice: 0, links: 0 },
+          items: [{ kind: 'media', message_id: 11, chat_id: 2, chat_title: 'General', file: { id: 42, filename: 'pic.png' } }],
+        }),
+        fetchFileBlob: () => new Promise((resolve) => { resolveBlob = resolve; }),
+        thumbUrlCache: undefined,
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(body),
+        closeModal: () => {},
+        showToast: () => {},
+        onOpenLightbox: () => {},
+        onJumpToChatMessage: () => {},
+      });
+      const img = body.querySelector('img') as (FakeNode & { isConnected?: boolean; src?: string }) | null;
+      assert.ok(img, 'media tile <img> must render even when thumbUrlCache is undefined');
+      img!.isConnected = false;
+      resolveBlob(new Blob(['img']));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(img!.src || '', '', 'detached media tile <img> must not mutate src after modal close');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      URL.createObjectURL = prevCreateUrl;
+    }
+
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.doesNotMatch(css, /--me-bg\s*:/, 'unused --me-bg CSS variable must be removed');
+    assert.match(css, /\.msg\.me ::selection\s*\{/, 'outgoing bubble selection contrast rule must exist');
+    assert.match(css, /\.chat-item\.active::before\s*\{/, 'active chat left accent indicator must exist');
+    assert.match(css, /\.shared-media-tile:hover img\s*\{/, 'shared media tile hover feedback must exist');
+
+    for (const f of ['app.js', 'modals/media-modals.js']) {
+      const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+      assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+    }
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
+  it('Stage 28: CI E2E fixes — registration preserves dark theme over backend light default and Test 1 pins ?lang=ru', async () => {
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const memStore = new Map<string, string>();
+    const themeMeta = { content: '#0c1220', setAttribute(k: string, v: string) { if (k === 'content') this.content = v; } };
+    let currentTheme = 'dark';
+    const docEl = {
+      getAttribute: (k: string) => (k === 'data-theme' ? currentTheme : null),
+      setAttribute: (k: string, v: string) => { if (k === 'data-theme') currentTheme = v; },
+    };
+    const { doc, makeNode } = createFakeDom();
+    const uInput = Object.assign(makeNode('input'), { value: 'new_user' });
+    const pInput = Object.assign(makeNode('input'), { value: 'StrongPass123!' });
+    const totpInput = Object.assign(makeNode('input'), { value: '' });
+    const loginBtn = makeNode('button');
+    const regBtn = makeNode('button');
+    const googleLoginBtn = makeNode('button');
+    const logoutBtn = makeNode('button');
+    const themeBtn = makeNode('button');
+    const totpWrap = makeNode('div');
+    const authErr = makeNode('div');
+    const apiCalls: Array<{ path: string; method?: string; body?: string }> = [];
+
+    (globalThis as { document?: unknown }).document = Object.assign(doc, {
+      documentElement: docEl,
+      querySelector: (sel: string) => (sel === 'meta[name="theme-color"]' ? themeMeta : null),
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    });
+    (globalThis as { window?: unknown }).window = { location: { search: '' }, addEventListener: () => {} };
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+      removeItem: (k: string) => { memStore.delete(k); },
+    };
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+
+    try {
+      const { createAuthController } = await import('../frontend/auth-ui.js');
+      const authState = {
+        currentUser: null as { id: number; role: string; theme?: string } | null,
+        currentChatId: null,
+        currentChatInfo: null,
+        chats: [],
+        workspaces: [],
+        activeWorkspaceId: null,
+        selectedMsgIds: new Set<number>(),
+        pendingInviteToken: null,
+      };
+      const authDom = {
+        $: () => null,
+        uInput,
+        pInput,
+        totpInput,
+        totpWrap,
+        authErr,
+        loginBtn,
+        regBtn,
+        googleLoginBtn,
+        logoutBtn,
+        themeBtn,
+        wsStatusEl: makeNode('div'),
+        pinnedBanner: makeNode('div'),
+        uploadProgressWrap: makeNode('div'),
+        chatHeaderAvatar: makeNode('div'),
+        chatHeaderTitle: makeNode('div'),
+        chatHeaderMeta: makeNode('div'),
+        appEl: makeNode('div'),
+        mainEl: makeNode('main'),
+        mobileBackBtn: makeNode('button'),
+        authSection: makeNode('section'),
+        adminBtn: makeNode('button'),
+        chatlistEl: makeNode('div'),
+        messagesEl: makeNode('div'),
+      };
+      const authCtrl = createAuthController({
+        state: authState,
+        dom: authDom,
+        api: async (p: string, opts?: { method?: string; body?: string }) => {
+          apiCalls.push({ path: p, method: opts?.method, body: opts?.body });
+          if (p === '/auth/register') return { ok: true };
+          if (p === '/auth/login') return { token: 'tok_new' };
+          if (p === '/users/me/theme') return { ok: true };
+          if (p === '/auth/session') return { authenticated: true, user: { id: 9, role: 'member', theme: 'light' } };
+          return {};
+        },
+        offline: { refresh: () => {}, hasQueuedMessages: () => false, flush: async () => {} },
+        realtime: { disconnect: () => {}, connect: () => {}, getMode: () => 'off', reconnectNow: () => {} },
+        media: { clearThumbCache: () => {} },
+        actions: {
+          syncSelectionUi: () => {},
+          closeEmojiPicker: () => {},
+          syncSidebarTabs: () => {},
+          updateComposerWriteAccess: () => {},
+          updateScrollBottomButton: () => {},
+          loadChats: async () => {},
+          loadNotifications: async () => {},
+          renderEmptyState: () => {},
+        },
+        closeModal: () => {},
+        showToast: () => {},
+        onSyncTheme: () => {},
+        onSyncToken: () => {},
+      });
+      authCtrl.bindEvents();
+      regBtn.click();
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.equal(currentTheme, 'dark', 'signup must keep pre-auth dark theme despite backend light default');
+      assert.equal(authState.currentUser?.theme, 'dark', 'currentUser.theme must stay synced to dark');
+      assert.equal(memStore.get('krug_theme'), 'dark');
+      const themePut = apiCalls.find((c) => c.path === '/users/me/theme' && c.method === 'PUT');
+      assert.ok(themePut, 'signup must persist pre-auth theme via PUT /users/me/theme');
+      assert.deepEqual(JSON.parse(themePut!.body || '{}'), { theme: 'dark' });
+
+      const e2eSrc = fs.readFileSync(path.resolve(FRONTEND_DIR, '..', 'tests', 'e2e', 'krug.e2e.spec.ts'), 'utf8');
+      const firstGoto = e2eSrc.match(/await page\.goto\('([^']+)'\)/);
+      assert.equal(firstGoto?.[1], '/?lang=ru', 'E2E Test 1 must pin ?lang=ru for en-US/UTC CI runners');
+
+      const authLines = fs.readFileSync(path.join(FRONTEND_DIR, 'auth-ui.js'), 'utf8').trimEnd().split('\n').length;
+      assert.ok(authLines <= 580, `auth-ui.js must stay <= 580 lines (${authLines})`);
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+  });
+
+  it('Stage 29: org-modals mutation handlers ignore stale resolutions after navigating back to list (per GPT review)', async () => {
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const { doc, makeNode } = createFakeDom();
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openOrganizationsModal } = await import('../frontend/modals/org-modals.js');
+      const toasts: string[] = [];
+      let resolveRetention!: (v: unknown) => void;
+      let retentionStarted!: () => void;
+      const retentionStartedP = new Promise<void>((r) => { retentionStarted = r; });
+
+      const body = makeNode('div');
+      await openOrganizationsModal({
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p === '/orgs' && !opts?.method) {
+            return {
+              organizations: [{ id: 1, name: 'Acme', slug: 'acme', my_role: 'owner', owner_id: 1, storage_quota_mb: 100, retention_days: 30, quota: { used_bytes: 0, used_percent: 0 } }],
+            };
+          }
+          if (p === '/orgs/1') {
+            return {
+              organization: { id: 1, name: 'Acme', slug: 'acme', my_role: 'owner', owner_id: 1, storage_quota_mb: 100, retention_days: 30, quota: { used_bytes: 0, used_percent: 0 } },
+              members: [{ user_id: 1, username: 'owner', role: 'owner' }],
+              workspaces: [],
+            };
+          }
+          if (p === '/workspaces') return { workspaces: [] };
+          if (p.startsWith('/orgs/1/audit')) return { entries: [] };
+          if (p === '/orgs/1/retention/apply') {
+            retentionStarted();
+            return new Promise((resolve) => { resolveRetention = resolve; });
+          }
+          return {};
+        },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode) => void) => render(body),
+        closeModal: () => {},
+        showToast: (msg: string) => { toasts.push(msg); },
+      });
+
+      const openBtn = body.querySelectorAll('button').find((b) => (b.textContent || '').includes('Открыть'));
+      assert.ok(openBtn, 'Open org button must exist');
+      openBtn!.click();
+      await new Promise((r) => setTimeout(r, 25));
+
+      const retBtn = body.querySelectorAll('button').find((b) => (b.textContent || '').includes('Применить политику'));
+      assert.ok(retBtn, 'Retention apply button must exist');
+      retBtn!.click();
+      await retentionStartedP;
+
+      // Navigate back to list BEFORE retention/apply completes
+      const backBtn = body.querySelectorAll('button').find((b) => (b.textContent || '').includes('← Список'));
+      assert.ok(backBtn, 'Back to list button must exist');
+      backBtn!.click();
+      await new Promise((r) => setTimeout(r, 25));
+
+      resolveRetention({ removed_messages: 4 });
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.equal(toasts.length, 0, 'stale retention completion after returning to list must not emit toast');
+      assert.ok(
+        body.querySelectorAll('button').some((b) => (b.textContent || '').includes('Открыть')),
+        'stale retention completion must not reopen detail over org list'
+      );
+
+      const orgSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals/org-modals.js'), 'utf8');
+      const guardCount = (orgSrc.match(/if \(closed \|\| seq !== detailSeq\) return/g) || []).length;
+      assert.ok(guardCount >= 14, `expected >= 14 closed/detailSeq guards in org-modals.js, got ${guardCount}`);
+
+      for (const f of ['modals/org-modals.js', 'i18n.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
 });
 
 

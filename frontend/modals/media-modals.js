@@ -35,20 +35,25 @@ function renderMediaTileGrid({ list, slides, captionPrefix, thumbUrlCache, fetch
     img.alt = item.file.filename || '';
     img.referrerPolicy = 'no-referrer';
     const showTileFallback = () => {
+      if (img.isConnected === false) return;
       img.style.display = 'none';
       tile.textContent = 'Нет фото';
       tile.classList.add('muted-text');
     };
     img.addEventListener('error', showTileFallback);
-    const cached = thumbUrlCache.get(item.file.id);
+    const cached = thumbUrlCache && typeof thumbUrlCache.get === 'function'
+      ? thumbUrlCache.get(item.file.id)
+      : null;
     if (cached) {
       img.src = cached;
     } else {
       fetchFileBlob(item.file, true)
         .then((blob) => {
           const url = URL.createObjectURL(blob);
-          thumbUrlCache.set(item.file.id, url);
-          img.src = url;
+          if (thumbUrlCache && typeof thumbUrlCache.set === 'function') {
+            thumbUrlCache.set(item.file.id, url);
+          }
+          if (img.isConnected !== false) img.src = url;
         })
         .catch(showTileFallback);
     }

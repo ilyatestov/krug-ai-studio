@@ -171,4 +171,57 @@ describe('Frontend RU/EN i18n (Stage 14)', () => {
     assert.equal(translatePhrase('5 участников', 'en'), '5 members');
     assert.equal(translatePhrase('2 чата', 'en'), '2 chats');
   });
+
+  it('refreshes stored originals when runtime updates already-translated text and attributes in EN mode', async () => {
+    const { applyLanguage } = await import('../frontend/i18n.js');
+
+    const attrs = (initial: Record<string, string>) => {
+      const m = new Map(Object.entries(initial));
+      return {
+        getAttribute: (k: string) => m.get(k) ?? null,
+        setAttribute: (k: string, v: string) => m.set(k, v),
+      };
+    };
+
+    const htmlEl = attrs({ lang: 'ru' });
+    const countText = {
+      nodeType: 3,
+      nodeValue: 'Выбрано: 1',
+      parentElement: { tagName: 'SPAN', classList: { contains: () => false }, closest: () => null, getAttribute: () => null },
+    };
+    const inputAttrs = attrs({ placeholder: 'Например, alex_k', title: 'Закрепить чат «А»' });
+    const inputNode = { nodeType: 1, tagName: 'INPUT', ...inputAttrs };
+    const nodes = [countText, inputNode];
+
+    const fakeDoc = {
+      documentElement: htmlEl,
+      title: 'Круг — чат',
+      body: { nodeType: 1, tagName: 'BODY', childNodes: [], getAttribute: () => null },
+      getElementById: () => null,
+      createTreeWalker: () => {
+        let i = 0;
+        return { nextNode: () => nodes[i++] ?? null };
+      },
+    };
+
+    applyLanguage('en', fakeDoc as unknown as Document);
+    assert.equal(countText.nodeValue, 'Selected: 1');
+    assert.equal(inputAttrs.getAttribute('placeholder'), 'e.g., alex_k');
+    assert.equal(inputAttrs.getAttribute('title'), 'Pin chat "А"');
+
+    // Simulate runtime updating already-translated text and attributes to fresh Russian copy
+    countText.nodeValue = 'Выбрано: 5';
+    inputAttrs.setAttribute('placeholder', 'Поиск');
+    inputAttrs.setAttribute('title', 'Закрепить чат «Б»');
+    applyLanguage('en', fakeDoc as unknown as Document);
+    assert.equal(countText.nodeValue, 'Selected: 5', 'dynamic text update must not revert to stale original');
+    assert.equal(inputAttrs.getAttribute('placeholder'), 'Search', 'dynamic placeholder update must not revert to stale original');
+    assert.equal(inputAttrs.getAttribute('title'), 'Pin chat "Б"', 'dynamic mixed RU/EN title update must refresh original');
+
+    // Switching back to RU restores the FRESH runtime Russian strings
+    applyLanguage('ru', fakeDoc as unknown as Document);
+    assert.equal(countText.nodeValue, 'Выбрано: 5');
+    assert.equal(inputAttrs.getAttribute('placeholder'), 'Поиск');
+    assert.equal(inputAttrs.getAttribute('title'), 'Закрепить чат «Б»');
+  });
 });

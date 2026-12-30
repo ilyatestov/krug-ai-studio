@@ -69,6 +69,17 @@
    - `frontend/state.js` (`331L`): счётчик `cacheGen` в `createMediaTransport` — `clearThumbCache()` отменяет устаревшие загрузки аватаров и миниатюр до `URL.createObjectURL` и записи в кэш; проверка `imgEl.isConnected !== false` перед изменением DOM/добавлением заглушки.
    - `frontend/calls-quality.js` (`345L`): повторная проверка актуальности пира, активного чата, `signalingState !== 'closed'` и открытого WS после каждого `await` в `restartPeer()` и `processCallSignalMessage()`.
    - `frontend/app.js` (`577L`, сокращён на `1L`): `wsLoadSeq` и проверка `userId` в `loadWorkspaces()` против перезаписи пространств после выхода/смены аккаунта. `frontend/bots.js` (`33L`) уже без собственного мутабельного состояния. Поведенческий тест **#52**.
+19. **Этап 27 (критический баг в материалах пространства + визуальная полировка по `DESIGN_SYSTEM.md`)**:
+   - `frontend/app.js` (`577L`): исправлена передача несуществующего `media.thumbUrlCache` → `state.thumbUrlCache` в обоих вызовах `openWorkspaceMediaModal` (ранее вкладка «Медиа» пространства падала с `TypeError: Cannot read properties of undefined (reading 'get')`).
+   - `frontend/modals/media-modals.js` (`566L`): безопасные проверки `thumbUrlCache?.get/set` и пропуск мутаций/заглушки для отсоединённых `<img>` (`isConnected === false`).
+   - `frontend/styles.css` и `frontend/DESIGN_SYSTEM.md`: удалена неиспользуемая переменная `--me-bg` (везде используется `--me-bg-grad`), добавлены контрастное выделение текста (`::selection` и `.msg.me ::selection`), акцентная левая полоса активного чата (`.chat-item.active::before`), плавный hover на `.shared-media-tile`, `.msg-thumb` и карточках файлов `button.msg-file-btn`. Поведенческий тест **#53**.
+20. **Этап 28 (диагностика и фикс красного `Krug CI` на GitHub — падала только джоба `e2e`)**:
+   - Сверил прогоны GitHub Actions `ilyatestov/krug-ai-studio`: **`verify`, `postgres-integration` и `docker` — зелёные на всех коммитах**; красным был только шаг `Run Playwright E2E suite` начиная с `78c311c`.
+   - Причина 1 (`frontend/auth-ui.js`, `467L`): backend создаёт новых пользователей с `theme: 'light'` (`src/db/repository.ts`), а `initSession()` после регистрации перезаписывал тёмную тему по умолчанию на `'light'`. Теперь `handleAuth(true)` сохраняет текущую тему до входа через существующий `PUT /users/me/theme` и передаёт `preferredTheme` в `initSession()`.
+   - Причина 2 (`tests/e2e/krug.e2e.spec.ts`): первый E2E-тест открывал `'/'` без `?lang=ru`, и на `ubuntu-latest` (`en-US`/UTC) автоопределение языка переключало UI в EN поверх русских селекторов. Закреплено `'/?lang=ru'`. Поведенческий тест **#54**.
+21. **Этап 29 (закрыты оба замечания из `GPT_HANDOFF.md` §6 по ревью `b2f3eb8` и i18n)**:
+   - `frontend/modals/org-modals.js` (`568L`): добавлены проверки `if (closed || seq !== detailSeq) return` после каждого `await` во всех 7 мутациях (политика хранения, удаление/добавление участника, отвязка/привязка пространства, передача владения, удаление организации) — возврат к списку или закрытие модалки больше не допускают перерисовку устаревшей карточки и поздние тосты. Поведенческий тест **#55**.
+   - `frontend/i18n.js` (`421L`): добавлены `lastTranslatedTextMap` / `lastTranslatedAttrMap` — динамическое обновление уже переведённого узла или атрибута (`placeholder`/`title`/`aria-label`) при активном `EN` обновляет исходник вместо отката к устаревшему значению из `WeakMap`. Тест в `tests/i18n.test.ts` (**6/6**).
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -101,9 +112,8 @@
 ## 3. Подтверждённый baseline и гигиена `krug-ai-studio`
 
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
-- **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS.
-- **Мелочь на потом**: CSS-переменная `--me-bg` объявлена в `styles.css`, но везде используется `--me-bg-grad` (оставил без правок до ревью).
-- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`52/52`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `254` теста; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
+- **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS; **`0` неиспользуемых/необъявленных** CSS-переменных; **`0` неизвестных** ссылок `dom.*`/`media.*`/`actions.*`/`realtime.*`/`offline.*`/`calls.*`.
+- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`55/55`**, `tests/i18n.test.ts` **`6/6`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `258` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
 
 ## 4. Следующие шаги
 

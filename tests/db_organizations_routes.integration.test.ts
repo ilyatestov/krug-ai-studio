@@ -417,6 +417,36 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
       Number((event.participant as Record<string, unknown>)?.user_id) === member.userId
     );
 
+    const activeCallLockClient = await pool.connect();
+    try {
+      await activeCallLockClient.query('BEGIN');
+      await activeCallLockClient.query(
+        'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+        [chatId, member.userId]
+      );
+      const callReads = [
+        request('GET', `/chats/${chatId}/call`, { token: member.token }),
+        request('GET', '/calls/active', { token: member.token }),
+      ];
+      await waitForLockWait('chat-access-member-acl-lock', callReads.length);
+      await activeCallLockClient.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, member.userId]
+      );
+      await activeCallLockClient.query('COMMIT');
+      const [chatCall, activeCalls] = await Promise.all(callReads);
+      assert.equal(chatCall.status, 403, JSON.stringify(chatCall.json));
+      assert.equal(activeCalls.status, 200, JSON.stringify(activeCalls.json));
+      assert.equal(activeCalls.json.calls.some((call: any) => call.chat_id === chatId), false);
+    } finally {
+      await activeCallLockClient.query('ROLLBACK').catch(() => {});
+      activeCallLockClient.release();
+      await pool.query(
+        "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [chatId, member.userId]
+      );
+    }
+
     // Demoting a cached chat admin on another replica must take effect on HTTP admin routes.
     const promoteMember = await request(
       'PUT',

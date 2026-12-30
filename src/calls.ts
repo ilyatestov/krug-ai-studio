@@ -460,11 +460,15 @@ callsRouter.get('/calls/config', requireUser, (req: AuthenticatedRequest, res: R
 callsRouter.get('/calls/active', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const userId = req.userId!;
   const calls = [];
+  const snapshots = Array.from(activeCallRooms.entries(), ([chatId, room]) => ({
+    chatId,
+    snapshot: serializeCallRoom(room, chatId),
+  }));
   try {
-    for (const [chatId, room] of activeCallRooms.entries()) {
+    for (const { chatId, snapshot } of snapshots) {
       const databaseAccess = await isChatMemberOrAdminFromDb(chatId, userId);
       const allowed = databaseAccess ?? (isChatMember(chatId, userId) || isSystemAdmin(userId));
-      if (allowed) calls.push(serializeCallRoom(room, chatId));
+      if (allowed) calls.push(snapshot);
     }
   } catch {
     res.status(503).json({ detail: 'Не удалось проверить доступ к активным звонкам' });
@@ -475,6 +479,16 @@ callsRouter.get('/calls/active', requireUser, async (req: AuthenticatedRequest, 
 
 callsRouter.get('/chats/:chat_id/call', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const chatId = Number(req.params.chat_id);
-  if (!(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
-  res.json(getActiveCallSnapshot(chatId));
+  const snapshot = getActiveCallSnapshot(chatId);
+  try {
+    const databaseAccess = await isChatMemberOrAdminFromDb(chatId, req.userId!);
+    if (databaseAccess === false) {
+      res.status(403).json({ detail: 'Доступ запрещен' });
+      return;
+    }
+    if (databaseAccess === null && !(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
+    res.json(snapshot);
+  } catch {
+    res.status(503).json({ detail: 'Не удалось проверить доступ к звонку' });
+  }
 });

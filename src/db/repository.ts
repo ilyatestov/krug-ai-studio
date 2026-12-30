@@ -82,12 +82,16 @@ export {
 };
 export {
   deletePushSubscriptionInDb,
+  deleteFileWithAccessFromDb,
+  fetchFileWithReadAccessFromDb,
   fetchFileFromDb,
+  getFileStorageQuotaWithAccessFromDb,
   fetchFilesByIdsFromDb,
   deleteExpiredFilesFromDb,
   getFileStorageUsageFromDb,
   getFileStorageGcStatsFromDb,
   listFilesFromDb,
+  listFilesWithAccessFromDb,
   hasActiveUserAvatarFileFromDb,
   getWikiTaskFromDb,
   isChatAdminFromDb,
@@ -1172,12 +1176,13 @@ export async function persistFileWithQuotaAsync(
   file: FileRecord,
   storageKey: string | null,
   userQuotaBytes: number,
-  chatQuotaBytes: number
-): Promise<'inserted' | 'user_quota' | 'chat_quota'> {
+  chatQuotaBytes: number,
+  actorUserId: number
+): Promise<'inserted' | 'user_quota' | 'chat_quota' | 'unauthorized'> {
   if (!isDbPersistenceActive()) return 'inserted';
   return runDbTransaction(async (tx) => {
     if (tx.insertFileWithinQuota) {
-      return tx.insertFileWithinQuota(file, storageKey, userQuotaBytes, chatQuotaBytes, new Date());
+      return tx.insertFileWithinQuota(file, storageKey, userQuotaBytes, chatQuotaBytes, new Date(), actorUserId);
     }
     // Older custom test backends retain their historical in-memory precheck path.
     await tx.upsertFile(file, storageKey);

@@ -409,14 +409,33 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
       storageKey: string | null,
       userQuotaBytes: number,
       chatQuotaBytes: number,
-      now: Date
-    ): Promise<'inserted' | 'user_quota' | 'chat_quota'> {
+      now: Date,
+      actorUserId: number
+    ): Promise<'inserted' | 'user_quota' | 'chat_quota' | 'unauthorized'> {
       // All upload transactions acquire locks in the same order: user, then chat.
       // This serializes quota decisions across app replicas without a separate
       // quota-counter table that could drift from the files table.
       await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext('krug:file:user'), ${file.uploader_id})`);
       if (file.chat_id !== null) {
         await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext('krug:file:chat'), ${file.chat_id})`);
+      }
+
+      const actorRows = await exec.select({
+        role: users.role,
+        isActive: users.isActive,
+      }).from(users).where(eq(users.id, actorUserId)).for('share');
+      const actor = actorRows[0];
+      if (!actor || actor.isActive !== 1 || actorUserId !== file.uploader_id) return 'unauthorized';
+      if (file.chat_id !== null && actor.role !== 'admin') {
+        const memberships = await exec.select({ userId: chatMembers.userId })
+          .from(chatMembers)
+          .where(and(
+            eq(chatMembers.chatId, file.chat_id),
+            eq(chatMembers.userId, actorUserId)
+          ))
+          .for('share')
+          .limit(1);
+        if (memberships.length === 0) return 'unauthorized';
       }
 
       if (userQuotaBytes > 0) {

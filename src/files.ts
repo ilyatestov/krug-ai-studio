@@ -15,9 +15,13 @@ import {
 } from './cryptoKeys.ts';
 import {
   DatabasePersistenceError,
+  deleteFileWithAccessFromDb,
   deleteFileAsync,
+  fetchFileWithReadAccessFromDb,
   fetchFileFromDb,
+  getFileStorageQuotaWithAccessFromDb,
   getFileStorageUsageFromDb,
+  listFilesWithAccessFromDb,
   listFilesFromDb,
   hasActiveUserAvatarFileFromDb,
   isChatMemberOrAdminFromDb,
@@ -254,16 +258,25 @@ filesRouter.get('/quota', requireUser, async (req: AuthenticatedRequest, res: Re
     return;
   }
   try {
+    const authoritativeQuota = await getFileStorageQuotaWithAccessFromDb({ actorUserId: userId, chatId });
+    if (authoritativeQuota && !authoritativeQuota.allowed) {
+      res.status(403).json({ detail: 'Доступ запрещен' });
+      return;
+    }
+    if (authoritativeQuota) {
+      res.json({
+        user_used_bytes: authoritativeQuota.userUsage,
+        user_quota_bytes: getMaxUserStorageBytes(),
+        chat_id: chatId,
+        chat_used_bytes: authoritativeQuota.chatUsage,
+        chat_quota_bytes: chatId !== null ? getMaxChatStorageBytes() : null,
+      });
+      return;
+    }
     if (chatId !== null && !(await isChatMemberOrAdminAsync(chatId, userId))) {
       res.status(403).json({ detail: 'Доступ запрещен' });
       return;
     }
-  } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось проверить права доступа к файлу' });
-    return;
-  }
-  try {
     const databaseUserUsage = await getFileStorageUsageFromDb({ userId });
     const databaseChatUsage = chatId !== null ? await getFileStorageUsageFromDb({ chatId }) : null;
     res.json({
@@ -276,8 +289,9 @@ filesRouter.get('/quota', requireUser, async (req: AuthenticatedRequest, res: Re
       chat_quota_bytes: chatId !== null ? getMaxChatStorageBytes() : null,
     });
   } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось рассчитать использование хранилища' });
+    const accessCheckFailed = error instanceof DatabasePersistenceError;
+    res.status(accessCheckFailed ? error.statusCode : 503)
+      .json({ detail: accessCheckFailed ? 'Не удалось проверить права доступа к файлу' : 'Не удалось рассчитать использование хранилища' });
   }
 });
 
@@ -300,35 +314,38 @@ filesRouter.get('/', requireUser, async (req: AuthenticatedRequest, res: Respons
     return;
   }
 
-  try {
-    if (chatId !== null && !(await isChatMemberOrAdminAsync(chatId, userId))) {
-      res.status(403).json({ detail: 'Доступ запрещен' });
-      return;
-    }
-  } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось проверить права доступа к файлу' });
-    return;
-  }
-
   let matchedFiles: FileRecord[];
   try {
-    const databaseFiles = await listFilesFromDb(
-      chatId !== null ? { chatId, limit } : { userId, limit }
-    );
-    if (databaseFiles !== null) {
-      matchedFiles = databaseFiles;
+    const authoritativeResult = await listFilesWithAccessFromDb({ actorUserId: userId, chatId, limit });
+    if (authoritativeResult !== undefined) {
+      if (!authoritativeResult.allowed) {
+        res.status(403).json({ detail: 'Доступ запрещен' });
+        return;
+      }
+      matchedFiles = authoritativeResult.files;
     } else {
-      const candidateIds = chatId !== null ? getChatFileIds(chatId) : getUserFileIds(userId);
-      matchedFiles = [];
-      for (const fid of candidateIds) {
-        const f = db.files.get(fid);
-        if (f && (f.expires_at === null || f.expires_at > now)) matchedFiles.push(f);
+      if (chatId !== null && !(await isChatMemberOrAdminAsync(chatId, userId))) {
+        res.status(403).json({ detail: 'Доступ запрещен' });
+        return;
+      }
+      const databaseFiles = await listFilesFromDb(
+        chatId !== null ? { chatId, limit } : { userId, limit }
+      );
+      if (databaseFiles !== null) {
+        matchedFiles = databaseFiles;
+      } else {
+        const candidateIds = chatId !== null ? getChatFileIds(chatId) : getUserFileIds(userId);
+        matchedFiles = [];
+        for (const fid of candidateIds) {
+          const f = db.files.get(fid);
+          if (f && (f.expires_at === null || f.expires_at > now)) matchedFiles.push(f);
+        }
       }
     }
   } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось получить список файлов' });
+    const accessCheckFailed = error instanceof DatabasePersistenceError;
+    res.status(accessCheckFailed ? error.statusCode : 503)
+      .json({ detail: accessCheckFailed ? 'Не удалось проверить права доступа к файлу' : 'Не удалось получить список файлов' });
     return;
   }
   const items = matchedFiles
@@ -359,9 +376,15 @@ filesRouter.get('/:file_id', requireUser, async (req: AuthenticatedRequest, res:
   const fileId = Number(req.params.file_id);
   const userId = req.userId!;
   let file: FileRecord | null;
+  let authoritativeRead: Awaited<ReturnType<typeof fetchFileWithReadAccessFromDb>>;
   try {
-    const databaseFile = await fetchFileFromDb(fileId);
-    file = databaseFile === undefined ? (db.files.get(fileId) ?? null) : databaseFile;
+    authoritativeRead = await fetchFileWithReadAccessFromDb(fileId, userId);
+    if (authoritativeRead === undefined) {
+      const databaseFile = await fetchFileFromDb(fileId);
+      file = databaseFile === undefined ? (db.files.get(fileId) ?? null) : databaseFile;
+    } else {
+      file = authoritativeRead?.file ?? null;
+    }
   } catch (error) {
     res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
       .json({ detail: 'Не удалось получить файл из базы данных' });
@@ -386,62 +409,66 @@ filesRouter.get('/:file_id', requireUser, async (req: AuthenticatedRequest, res:
   }
 
   let allowed = false;
-  let hasChatAssociation = file.chat_id !== null;
-  try {
-    if (await isSystemAdminAsync(userId)) {
-      allowed = true;
-    }
-    if (!allowed && file.chat_id !== null) {
-      allowed = await isChatMemberOrAdminAsync(file.chat_id, userId);
-    }
+  if (authoritativeRead !== undefined) {
+    allowed = authoritativeRead?.allowed ?? false;
+  } else {
+    let hasChatAssociation = file.chat_id !== null;
+    try {
+      if (await isSystemAdminAsync(userId)) {
+        allowed = true;
+      }
+      if (!allowed && file.chat_id !== null) {
+        allowed = await isChatMemberOrAdminAsync(file.chat_id, userId);
+      }
 
-    // A standalone upload may later become a message attachment. In that case
-    // uploader ownership must not bypass the live membership check either.
-    if (!allowed) {
-      const databaseChatIds = await listChatIdsReferencingFileFromDb(fileId);
-      const referencingChatIds = databaseChatIds ?? Array.from(getFileReferencingChatIds(fileId) ?? []);
-      hasChatAssociation ||= referencingChatIds.length > 0;
-      for (const cid of referencingChatIds) {
-        const hasAccess = databaseChatIds !== null
-          ? await isChatMemberOrAdminAsync(cid, userId)
-          : isChatMember(cid, userId);
-        if (hasAccess && (databaseChatIds !== null ||
-            getChatMessages(cid).some((message) => !message.is_deleted && message.file_id === fileId))) {
-          allowed = true;
-          break;
+      // A standalone upload may later become a message attachment. In that case
+      // uploader ownership must not bypass the live membership check either.
+      if (!allowed) {
+        const databaseChatIds = await listChatIdsReferencingFileFromDb(fileId);
+        const referencingChatIds = databaseChatIds ?? Array.from(getFileReferencingChatIds(fileId) ?? []);
+        hasChatAssociation ||= referencingChatIds.length > 0;
+        for (const cid of referencingChatIds) {
+          const hasAccess = databaseChatIds !== null
+            ? await isChatMemberOrAdminAsync(cid, userId)
+            : isChatMember(cid, userId);
+          if (hasAccess && (databaseChatIds !== null ||
+              getChatMessages(cid).some((message) => !message.is_deleted && message.file_id === fileId))) {
+            allowed = true;
+            break;
+          }
         }
       }
-    }
 
-    // Resolve chat-avatar references before considering user-avatar access.
-    // If a file is shared by a chat and a user profile, the chat ACL must not
-    // be bypassed by the broader active-user-avatar rule.
-    if (!allowed) {
-      const databaseChatAvatarOwners = await listChatIdsWithAvatarFileFromDb(fileId);
-      const chatAvatarOwners = databaseChatAvatarOwners ?? Array.from(getChatAvatarOwnerIds(fileId) ?? []);
-      hasChatAssociation ||= chatAvatarOwners.length > 0;
-      for (const cid of chatAvatarOwners) {
-        if (await isChatMemberOrAdminAsync(cid, userId)) {
-          allowed = true;
-          break;
+      // Resolve chat-avatar references before considering user-avatar access.
+      // If a file is shared by a chat and a user profile, the chat ACL must not
+      // be bypassed by the broader active-user-avatar rule.
+      if (!allowed) {
+        const databaseChatAvatarOwners = await listChatIdsWithAvatarFileFromDb(fileId);
+        const chatAvatarOwners = databaseChatAvatarOwners ?? Array.from(getChatAvatarOwnerIds(fileId) ?? []);
+        hasChatAssociation ||= chatAvatarOwners.length > 0;
+        for (const cid of chatAvatarOwners) {
+          if (await isChatMemberOrAdminAsync(cid, userId)) {
+            allowed = true;
+            break;
+          }
         }
       }
-    }
 
-    if (!allowed && !hasChatAssociation) {
-      const databaseAvatarAccess = await hasActiveUserAvatarFileFromDb(fileId);
-      allowed = databaseAvatarAccess ?? hasActiveUserAvatarFile(fileId);
-    }
+      if (!allowed && !hasChatAssociation) {
+        const databaseAvatarAccess = await hasActiveUserAvatarFileFromDb(fileId);
+        allowed = databaseAvatarAccess ?? hasActiveUserAvatarFile(fileId);
+      }
 
-    // An uploader may always retrieve an unattached personal file, but once
-    // referenced by a chat, access is controlled by that chat's membership.
-    if (!allowed && !hasChatAssociation && file.uploader_id === userId) {
-      allowed = true;
+      // An uploader may always retrieve an unattached personal file, but once
+      // referenced by a chat, access is controlled by that chat's membership.
+      if (!allowed && !hasChatAssociation && file.uploader_id === userId) {
+        allowed = true;
+      }
+    } catch (error) {
+      res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
+        .json({ detail: 'Не удалось проверить права доступа к файлу' });
+      return;
     }
-  } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось проверить права доступа к файлу' });
-    return;
   }
 
   if (!allowed) {
@@ -523,72 +550,95 @@ filesRouter.get('/:file_id', requireUser, async (req: AuthenticatedRequest, res:
 filesRouter.delete('/:file_id', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const fileId = Number(req.params.file_id);
   const userId = req.userId!;
-  let file: FileRecord | null;
+  let file: FileRecord | null = null;
+  let deletedStorageRef: { storageKey: string | null; checksum: string } | null = null;
+  let deletedAtomically = false;
   try {
-    const databaseFile = await fetchFileFromDb(fileId);
-    file = databaseFile === undefined ? (db.files.get(fileId) ?? null) : databaseFile;
-  } catch (error) {
-    res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
-      .json({ detail: 'Не удалось получить файл из базы данных' });
-    return;
-  }
-  if (!file) {
-    res.status(404).json({ detail: 'Файл не найден' });
-    return;
-  }
-  let isAdmin = false;
-  try {
-    isAdmin = await isSystemAdminAsync(userId);
-    if (!isAdmin && file.uploader_id !== userId) {
-      res.status(403).json({ detail: 'Доступ запрещен' });
-      return;
-    }
-
-    // A file can be shared through its chat_id, a message attachment, or a
-    // chat avatar. Uploader ownership alone must not survive chat revocation.
-    // PostgreSQL helpers return null only for standalone/custom test backends;
-    // in authoritative mode query failures throw and are handled as 503 below.
-    const [databaseChatIds, databaseChatAvatarIds] = await Promise.all([
-      listChatIdsReferencingFileFromDb(fileId),
-      listChatIdsWithAvatarFileFromDb(fileId),
-    ]);
-    const referencingChatIds = databaseChatIds ?? Array.from(getFileReferencingChatIds(fileId) ?? []);
-    const chatAvatarIds = databaseChatAvatarIds ?? Array.from(getChatAvatarOwnerIds(fileId) ?? []);
-
-    // Chat avatars have a dedicated chat-admin endpoint. The generic file
-    // endpoint must not let an uploader bypass that stricter authorization.
-    if (!isAdmin && chatAvatarIds.length > 0) {
-      res.status(403).json({ detail: 'Удаление аватара чата доступно через настройки чата' });
-      return;
-    }
-
-    const associatedChatIds = new Set<number>([
-      ...(file.chat_id !== null ? [file.chat_id] : []),
-      ...referencingChatIds,
-      ...chatAvatarIds,
-    ]);
-    if (!isAdmin) {
-      for (const associatedChatId of associatedChatIds) {
-        if (!(await isChatMemberOrAdminAsync(associatedChatId, userId))) {
-          res.status(403).json({ detail: 'Доступ запрещен' });
-          return;
-        }
+    const result = await deleteFileWithAccessFromDb(fileId, userId);
+    if (result !== undefined) {
+      if (result.status === 'not_found') {
+        res.status(404).json({ detail: 'Файл не найден' });
+        return;
       }
+      if (result.status === 'forbidden') {
+        res.status(403).json({ detail: 'Доступ запрещен' });
+        return;
+      }
+      if (result.status === 'chat_avatar_forbidden') {
+        res.status(403).json({ detail: 'Удаление аватара чата доступно через настройки чата' });
+        return;
+      }
+      file = result.file ?? null;
+      deletedStorageRef = result.deletedRef ?? null;
+      deletedAtomically = true;
+    } else {
+      const databaseFile = await fetchFileFromDb(fileId);
+      file = databaseFile === undefined ? (db.files.get(fileId) ?? null) : databaseFile;
     }
   } catch (error) {
     res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
       .json({ detail: 'Не удалось проверить права доступа к файлу' });
     return;
   }
-  let deletedStorageRef: { storageKey: string | null; checksum: string } | null = null;
-  try {
-    deletedStorageRef = await deleteFileAsync(fileId);
-  } catch (err) {
-    if (err instanceof DatabasePersistenceError) {
-      res.status(err.statusCode).json({ detail: err.message });
+  if (!file) {
+    res.status(404).json({ detail: 'Файл не найден' });
+    return;
+  }
+
+  if (!deletedAtomically) {
+    let isAdmin = false;
+    try {
+      isAdmin = await isSystemAdminAsync(userId);
+      if (!isAdmin && file.uploader_id !== userId) {
+        res.status(403).json({ detail: 'Доступ запрещен' });
+        return;
+      }
+
+      // A file can be shared through its chat_id, a message attachment, or a
+      // chat avatar. Uploader ownership alone must not survive chat revocation.
+      // PostgreSQL helpers return null only for standalone/custom test backends;
+      // in authoritative mode query failures throw and are handled as 503 below.
+      const [databaseChatIds, databaseChatAvatarIds] = await Promise.all([
+        listChatIdsReferencingFileFromDb(fileId),
+        listChatIdsWithAvatarFileFromDb(fileId),
+      ]);
+      const referencingChatIds = databaseChatIds ?? Array.from(getFileReferencingChatIds(fileId) ?? []);
+      const chatAvatarIds = databaseChatAvatarIds ?? Array.from(getChatAvatarOwnerIds(fileId) ?? []);
+
+      // Chat avatars have a dedicated chat-admin endpoint. The generic file
+      // endpoint must not let an uploader bypass that stricter authorization.
+      if (!isAdmin && chatAvatarIds.length > 0) {
+        res.status(403).json({ detail: 'Удаление аватара чата доступно через настройки чата' });
+        return;
+      }
+
+      const associatedChatIds = new Set<number>([
+        ...(file.chat_id !== null ? [file.chat_id] : []),
+        ...referencingChatIds,
+        ...chatAvatarIds,
+      ]);
+      if (!isAdmin) {
+        for (const associatedChatId of associatedChatIds) {
+          if (!(await isChatMemberOrAdminAsync(associatedChatId, userId))) {
+            res.status(403).json({ detail: 'Доступ запрещен' });
+            return;
+          }
+        }
+      }
+    } catch (error) {
+      res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
+        .json({ detail: 'Не удалось проверить права доступа к файлу' });
       return;
     }
-    throw err;
+    try {
+      deletedStorageRef = await deleteFileAsync(fileId);
+    } catch (err) {
+      if (err instanceof DatabasePersistenceError) {
+        res.status(err.statusCode).json({ detail: err.message });
+        return;
+      }
+      throw err;
+    }
   }
   removeFileRecord(fileId, file, true, deletedStorageRef ?? undefined);
   schedulePersistenceFlush(true);

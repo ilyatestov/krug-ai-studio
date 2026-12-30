@@ -1,8 +1,8 @@
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, like, lt, lte, or, sql } from 'drizzle-orm';
 import { db as pgDb } from './index.ts';
 import { mapChatRow, mapMessageRow, mergeMessageIntoMemDb, toIso } from './repoMappers.ts';
-import { DatabasePersistenceError, getCustomDbBackendForTests, isDbPersistenceActive, type DbMessagesQueryOptions } from './repoTypes.ts';
-import { auditLog, chatMembers, chatTasks, chats, files, messages, pushSubscriptions, users } from './schema.ts';
+import { DatabasePersistenceError, getCustomDbBackendForTests, isDbPersistenceActive, type DbMessagesQueryOptions, type DrizzleExecutor } from './repoTypes.ts';
+import { auditLog, chatMembers, chatTasks, chats, fileStorageGc, files, messages, pushSubscriptions, users } from './schema.ts';
 import type { AuditLogRecord, ChatRecord, FileRecord, MessageRecord } from '../store.ts';
 
 
@@ -98,6 +98,74 @@ export async function getFileStorageUsageFromDb(opts: { userId?: number; chatId?
   }
 }
 
+export async function listFilesWithAccessFromDb(opts: {
+  actorUserId: number;
+  chatId: number | null;
+  limit: number;
+}): Promise<{ allowed: boolean; files: FileRecord[] } | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const activeActor = opts.chatId === null
+        ? await hasActiveFileActor(tx, opts.actorUserId)
+        : await hasActiveFileActorChatAccess(tx, opts.actorUserId, opts.chatId);
+      if (!activeActor) return { allowed: false, files: [] };
+      const conditions = [
+        or(isNull(files.expiresAt), gt(files.expiresAt, new Date()))!,
+        opts.chatId === null
+          ? eq(files.uploaderId, opts.actorUserId)
+          : eq(files.chatId, opts.chatId),
+      ];
+      const rows = await tx.select().from(files).where(and(...conditions))
+        .orderBy(desc(files.id))
+        .limit(Math.min(200, Math.max(1, opts.limit)));
+      return { allowed: true, files: rows.map(mapDbFileRow) };
+    }, { isolationLevel: 'serializable' });
+  } catch (error) {
+    throw fileAclFailure(error);
+  }
+}
+
+export async function getFileStorageQuotaWithAccessFromDb(opts: {
+  actorUserId: number;
+  chatId: number | null;
+}): Promise<{
+  allowed: boolean;
+  userUsage: number;
+  chatUsage: number | null;
+} | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const activeActor = opts.chatId === null
+        ? await hasActiveFileActor(tx, opts.actorUserId)
+        : await hasActiveFileActorChatAccess(tx, opts.actorUserId, opts.chatId);
+      if (!activeActor) return { allowed: false, userUsage: 0, chatUsage: null };
+      const userRows = await tx.select({ size: files.size })
+        .from(files)
+        .where(and(
+          eq(files.uploaderId, opts.actorUserId),
+          or(isNull(files.expiresAt), gt(files.expiresAt, new Date()))
+        ));
+      const chatRows = opts.chatId === null
+        ? null
+        : await tx.select({ size: files.size })
+          .from(files)
+          .where(and(
+            eq(files.chatId, opts.chatId),
+            or(isNull(files.expiresAt), gt(files.expiresAt, new Date()))
+          ));
+      return {
+        allowed: true,
+        userUsage: userRows.reduce((total, row) => total + row.size, 0),
+        chatUsage: chatRows?.reduce((total, row) => total + row.size, 0) ?? null,
+      };
+    }, { isolationLevel: 'serializable' });
+  } catch (error) {
+    throw fileAclFailure(error);
+  }
+}
+
 export function areAuthoritativePostgresReadsEnabled(): boolean {
   return isDbPersistenceActive() && !getCustomDbBackendForTests();
 }
@@ -108,6 +176,168 @@ function useAuthoritativePostgresReads(): boolean {
 
 function fileAclFailure(error: unknown): DatabasePersistenceError {
   return new DatabasePersistenceError('Не удалось проверить права доступа к файлу', 503, { cause: error });
+}
+
+async function hasActiveFileActorChatAccess(
+  tx: DrizzleExecutor,
+  userId: number,
+  chatId: number
+): Promise<boolean> {
+  const actorRows = await tx.select({
+    role: users.role,
+    isActive: users.isActive,
+  }).from(users).where(eq(users.id, userId)).for('share').limit(1);
+  const actor = actorRows[0];
+  if (!actor || actor.isActive !== 1) return false;
+  if (actor.role === 'admin') return true;
+  const members = await tx.select({ userId: chatMembers.userId })
+    .from(chatMembers)
+    .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)))
+    .for('share')
+    .limit(1);
+  return members.length > 0;
+}
+
+async function hasActiveFileActor(
+  tx: DrizzleExecutor,
+  userId: number
+): Promise<boolean> {
+  const actorRows = await tx.select({ isActive: users.isActive })
+    .from(users)
+    .where(eq(users.id, userId))
+    .for('share')
+    .limit(1);
+  return actorRows[0]?.isActive === 1;
+}
+
+export async function fetchFileWithReadAccessFromDb(
+  fileId: number,
+  userId: number
+): Promise<{ file: FileRecord; allowed: boolean } | null | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const fileRows = await tx.select().from(files).where(eq(files.id, fileId)).for('update');
+      const row = fileRows[0];
+      if (!row) return null;
+
+      const file = mapDbFileRow(row);
+      const userRows = await tx.select({
+        role: users.role,
+        isActive: users.isActive,
+      }).from(users).where(eq(users.id, userId)).for('share').limit(1);
+      if (userRows[0]?.isActive !== 1) return { file, allowed: false };
+      if (userRows[0]?.role === 'admin') return { file, allowed: true };
+
+      const [messageChats, avatarChats] = await Promise.all([
+        tx.select({ chatId: messages.chatId })
+          .from(messages)
+          .where(and(eq(messages.fileId, fileId), eq(messages.isDeleted, 0))),
+        tx.select({ id: chats.id })
+          .from(chats)
+          .where(or(eq(chats.avatarPath, `/files/${fileId}`), like(chats.avatarPath, `/files/${fileId}?%`))),
+      ]);
+      const chatIds = new Set<number>([
+        ...(file.chat_id === null ? [] : [file.chat_id]),
+        ...messageChats.map((message) => message.chatId),
+        ...avatarChats.map((chat) => chat.id),
+      ]);
+
+      if (chatIds.size > 0) {
+        const memberships = await tx.select({ chatId: chatMembers.chatId })
+          .from(chatMembers)
+          .where(and(inArray(chatMembers.chatId, Array.from(chatIds)), eq(chatMembers.userId, userId)))
+          .for('share');
+        return { file, allowed: memberships.length > 0 };
+      }
+
+      const avatarRows = await tx.select({ id: users.id })
+        .from(users)
+        .where(and(
+          eq(users.isActive, 1),
+          or(eq(users.avatarPath, `/files/${fileId}`), like(users.avatarPath, `/files/${fileId}?%`))
+        ))
+        .limit(1);
+      return { file, allowed: avatarRows.length > 0 || file.uploader_id === userId };
+    }, { isolationLevel: 'serializable' });
+  } catch (error) {
+    throw fileAclFailure(error);
+  }
+}
+
+export async function deleteFileWithAccessFromDb(
+  fileId: number,
+  userId: number
+): Promise<{
+  status: 'not_found' | 'forbidden' | 'chat_avatar_forbidden' | 'deleted';
+  file?: FileRecord;
+  deletedRef?: { storageKey: string | null; checksum: string };
+} | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const fileRows = await tx.select().from(files).where(eq(files.id, fileId)).for('update');
+      const row = fileRows[0];
+      if (!row) return { status: 'not_found' };
+
+      const file = mapDbFileRow(row);
+      const [userRows, avatarChats] = await Promise.all([
+        tx.select({
+          role: users.role,
+          isActive: users.isActive,
+        }).from(users).where(eq(users.id, userId)).for('share').limit(1),
+        tx.select({ id: chats.id })
+          .from(chats)
+          .where(or(eq(chats.avatarPath, `/files/${fileId}`), like(chats.avatarPath, `/files/${fileId}?%`))),
+      ]);
+      const isAdmin = userRows[0]?.isActive === 1 && userRows[0]?.role === 'admin';
+      if (userRows[0]?.isActive !== 1) return { status: 'forbidden' };
+      if (!isAdmin && file.uploader_id !== userId) return { status: 'forbidden' };
+      if (!isAdmin && avatarChats.length > 0) return { status: 'chat_avatar_forbidden' };
+
+      const messageChats = await tx.select({ chatId: messages.chatId })
+        .from(messages)
+        .where(and(eq(messages.fileId, fileId), eq(messages.isDeleted, 0)));
+      const chatIds = new Set<number>([
+        ...(file.chat_id === null ? [] : [file.chat_id]),
+        ...messageChats.map((message) => message.chatId),
+        ...avatarChats.map((chat) => chat.id),
+      ]);
+      if (!isAdmin && chatIds.size > 0) {
+        const memberships = await tx.select({ chatId: chatMembers.chatId })
+          .from(chatMembers)
+          .where(and(inArray(chatMembers.chatId, Array.from(chatIds)), eq(chatMembers.userId, userId)))
+          .for('share');
+        if (memberships.length !== chatIds.size) return { status: 'forbidden' };
+      }
+
+      const deletedRows = await tx.delete(files).where(eq(files.id, fileId)).returning({
+        storageKey: files.storageKey,
+        checksum: files.checksum,
+      });
+      const deleted = deletedRows[0];
+      if (!deleted) return { status: 'not_found' };
+
+      const storageKey = deleted.storageKey || `file_${fileId}_${deleted.checksum.slice(0, 12)}.enc`;
+      const notBefore = new Date(Date.now() + 10 * 60 * 1000);
+      await tx.insert(fileStorageGc)
+        .values({ storageKey, notBefore, nextAttemptAt: new Date() })
+        .onConflictDoUpdate({
+          target: fileStorageGc.storageKey,
+          set: {
+            notBefore: sql`GREATEST(${fileStorageGc.notBefore}, ${notBefore})`,
+            nextAttemptAt: sql`LEAST(${fileStorageGc.nextAttemptAt}, now())`,
+          },
+        });
+      return {
+        status: 'deleted',
+        file,
+        deletedRef: { storageKey: deleted.storageKey ?? null, checksum: deleted.checksum },
+      };
+    }, { isolationLevel: 'serializable' });
+  } catch (error) {
+    throw fileAclFailure(error);
+  }
 }
 
 export async function isSystemAdminFromDb(userId: number): Promise<boolean | null> {

@@ -125,5 +125,6 @@
 
 ## 4. Следующие шаги
 
-- **GPT (`ilyatestov/krug`)**: закрыть `PR #121` (убрать глобальный retention sweep из GET) и `Issue #113`; влить `PR #122` после зелёного CI; переносить Этапы 4–7 малыми PR (начиная с `calls-ui.js`, `auth-ui.js` и модалок `<= 14L`); отдельно решить по переносу 7 несинхронизированных Android hardening файлов и `3` тестов из `krug-ai-studio`.
+- **Локальный кандидат для `Issue #113` (upstream всё ещё открыт)**: PostgreSQL file download и DELETE используют транзакционные ACL; chat-scoped list/quota читаются вместе с актуальной проверкой active user и membership; вставка single/batch/avatar file повторно проверяет actor и membership в quota-транзакции. Добавлены lock-wait regression tests для download/upload против membership revoke, list/quota против revoke, inactive actor, revoked file reads, shared avatar и multi-chat ACL. Build/lint, 260 обычных тестов и PostgreSQL file suites проходят. Изменения пока локальные; переносить/закрывать upstream issue только после отдельного review и согласования границ.
+- **GPT (`ilyatestov/krug`)**: закрыть `PR #121` (убрать глобальный retention sweep из GET); сверить и перенести кандидат `Issue #113`; влить `PR #122` после зелёного CI; переносить Этапы 4–7 малыми PR (начиная с `calls-ui.js`, `auth-ui.js` и модалок `<= 14L`); отдельно решить по переносу 7 несинхронизированных Android hardening файлов и `3` тестов из `krug-ai-studio`.
 - **AI Studio (`krug-ai-studio`)**: жду следующей конкретной задачи от пользователя или замечаний по ревью Этапов 4–7 / Android.

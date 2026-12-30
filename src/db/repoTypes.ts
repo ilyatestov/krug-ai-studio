@@ -108,8 +108,9 @@ export interface DbTxContext {
     storageKey: string | null,
     userQuotaBytes: number,
     chatQuotaBytes: number,
-    now: Date
-  ): Promise<'inserted' | 'user_quota' | 'chat_quota'>;
+    now: Date,
+    actorUserId: number
+  ): Promise<'inserted' | 'user_quota' | 'chat_quota' | 'unauthorized'>;
   upsertFile(file: FileRecord, storageKey: string | null): Promise<void>;
   updateFileIfUnchanged?(
     file: FileRecord,

@@ -18,6 +18,7 @@ const enabled = process.env['KRUG_RUN_POSTGRES_INTEGRATION_TESTS'] === '1' && is
 describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
   const previousDbTests = process.env['KRUG_ENABLE_DB_TESTS'];
   let userId: number | null = null;
+  let inactiveUserId: number | null = null;
   let fileId: number | null = null;
   let quotaUserId: number | null = null;
   let chatUserId: number | null = null;
@@ -34,6 +35,7 @@ describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
     if (quotaChatId !== null) await pool.query('DELETE FROM public.chats WHERE id = $1', [quotaChatId]);
     if (chatUserId !== null) await pool.query('DELETE FROM public.users WHERE id = $1', [chatUserId]);
     if (quotaUserId !== null) await pool.query('DELETE FROM public.users WHERE id = $1', [quotaUserId]);
+    if (inactiveUserId !== null) await pool.query('DELETE FROM public.users WHERE id = $1', [inactiveUserId]);
     if (userId !== null) await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
     if (previousDbTests === undefined) delete process.env['KRUG_ENABLE_DB_TESTS'];
     else process.env['KRUG_ENABLE_DB_TESTS'] = previousDbTests;
@@ -177,8 +179,8 @@ describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
 
     const [first, second] = await Promise.all([makeFile('quota-first'), makeFile('quota-second')]);
     const results = await Promise.all([
-      persistFileWithQuotaAsync(first, first.storage_key, 100, 0),
-      persistFileWithQuotaAsync(second, second.storage_key, 100, 0),
+      persistFileWithQuotaAsync(first, first.storage_key, 100, 0, quotaUserId),
+      persistFileWithQuotaAsync(second, second.storage_key, 100, 0, quotaUserId),
     ]);
 
     assert.equal(results.filter((result) => result === 'inserted').length, 1);
@@ -209,6 +211,42 @@ describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
     assert.ok(cleanupResult.active >= 1, 'a possibly committed upload must be protected by its active metadata row');
   });
 
+  it('rejects file persistence for an inactive actor inside the quota transaction', async () => {
+    process.env['KRUG_ENABLE_DB_TESTS'] = '1';
+    const suffix = randomUUID().replace(/-/g, '');
+    const inactiveUser = await pool.query(
+      'INSERT INTO public.users (username, password_hash, salt, is_active) VALUES ($1, $2, $3, 0) RETURNING id',
+      [`file_inactive_${suffix}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    inactiveUserId = Number(inactiveUser.rows[0].id);
+    const id = await allocateFileIdAsync();
+    const candidate: FileRecord = {
+      id,
+      uploader_id: inactiveUserId,
+      chat_id: null,
+      filename: `inactive_${suffix}.txt`,
+      mime_type: 'text/plain',
+      size: 1,
+      stored_size: 1,
+      compressed: false,
+      encrypted: true,
+      key_id: 'v1',
+      storage_key: null,
+      iv: Buffer.alloc(12, 1),
+      auth_tag: Buffer.alloc(16, 2),
+      checksum: id.toString(16).padStart(64, '0'),
+      scan_status: 'clean',
+      data: Buffer.from('x'),
+      created_at: new Date().toISOString(),
+      expires_at: null,
+    };
+
+    const result = await persistFileWithQuotaAsync(candidate, null, 0, 0, inactiveUserId);
+    assert.equal(result, 'unauthorized');
+    const persisted = await pool.query('SELECT id FROM public.files WHERE id = $1', [id]);
+    assert.equal(persisted.rowCount, 0);
+  });
+
   it('serializes concurrent uploads against the same PostgreSQL chat quota', async () => {
     process.env['KRUG_ENABLE_DB_TESTS'] = '1';
     assert.ok(quotaUserId, 'user quota test must create the primary fixture user');
@@ -225,6 +263,10 @@ describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
       [`file_quota_chat_${suffix}`, quotaUserId]
     );
     quotaChatId = Number(chatResult.rows[0].id);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'member')",
+      [quotaChatId, quotaUserId, chatUserId]
+    );
 
     const makeFile = async (uploaderId: number, label: string): Promise<FileRecord> => {
       const id = await allocateFileIdAsync();
@@ -256,8 +298,8 @@ describe('PostgreSQL authoritative file reads', { skip: !enabled }, () => {
       makeFile(chatUserId, 'chat-quota-second'),
     ]);
     const results = await Promise.all([
-      persistFileWithQuotaAsync(first, null, 0, 100),
-      persistFileWithQuotaAsync(second, null, 0, 100),
+      persistFileWithQuotaAsync(first, null, 0, 100, quotaUserId),
+      persistFileWithQuotaAsync(second, null, 0, 100, chatUserId),
     ]);
 
     assert.equal(results.filter((result) => result === 'inserted').length, 1);

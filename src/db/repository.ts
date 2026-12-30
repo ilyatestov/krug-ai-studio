@@ -106,6 +106,7 @@ export {
   loadPushSubscriptionsFromDb,
   queryAuditLogFromDb,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
   savePushSubscriptionInDb,
   searchChatMessagesInDb,
   searchGlobalMessagesInDb,

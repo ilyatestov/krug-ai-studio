@@ -11,6 +11,7 @@ import {
   persistChatAsync,
   persistChatMemberAsync,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import {
   cleanupTempFile,
@@ -300,7 +301,17 @@ chatMediaRouter.get('/:chat_id/media', requireUser, async (req: AuthenticatedReq
       const pageLimit = Math.min(200, maxScan - scanned);
       let page: MessageRecord[] | null;
       try {
-        page = await queryChatMessagesFromDb({
+        const securePage = await queryChatMessagesWithAccessFromDb({
+          chatId,
+          limit: pageLimit,
+          beforeId: beforeMessageId,
+          order: 'desc',
+        }, userId);
+        if (securePage && !securePage.allowed) {
+          res.status(403).json({ detail: 'Доступ запрещен' });
+          return;
+        }
+        page = securePage?.messages ?? await queryChatMessagesFromDb({
           chatId,
           limit: pageLimit,
           beforeId: beforeMessageId,
@@ -320,7 +331,17 @@ chatMediaRouter.get('/:chat_id/media', requireUser, async (req: AuthenticatedReq
       if (page.length < pageLimit) break;
       if (scanned >= maxScan) {
         try {
-          const nextPage = await queryChatMessagesFromDb({
+          const secureNextPage = await queryChatMessagesWithAccessFromDb({
+            chatId,
+            limit: 1,
+            beforeId: beforeMessageId,
+            order: 'desc',
+          }, userId);
+          if (secureNextPage && !secureNextPage.allowed) {
+            res.status(403).json({ detail: 'Доступ запрещен' });
+            return;
+          }
+          const nextPage = secureNextPage?.messages ?? await queryChatMessagesFromDb({
             chatId,
             limit: 1,
             beforeId: beforeMessageId,

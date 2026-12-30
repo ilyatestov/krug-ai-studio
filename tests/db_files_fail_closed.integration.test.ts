@@ -13,6 +13,7 @@ let userId = 0;
 let lockClient: PoolClient | null = null;
 let staleFileId: number | null = null;
 let aclChatId: number | null = null;
+let aclWorkspaceId: number | null = null;
 let aclOtherChatId: number | null = null;
 const aclFileIds: number[] = [];
 const aclStorageKeys: string[] = [];
@@ -21,9 +22,17 @@ const enabled = process.env.KRUG_RUN_POSTGRES_INTEGRATION_TESTS === '1' && Boole
   process.env.SQL_HOST && process.env.SQL_USER && process.env.SQL_PASSWORD && process.env.SQL_DB_NAME
 );
 
-async function request(path: string, token: string): Promise<{ status: number; json: any }> {
+async function request(
+  path: string,
+  token: string,
+  options: { method?: string; body?: unknown } = {}
+): Promise<{ status: number; json: any }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(`${baseUrl}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    method: options.method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   const raw = await response.text();
   let json: any = null;
@@ -110,6 +119,7 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     }
     if (aclFileIds.length > 0) await pool.query('DELETE FROM public.files WHERE id = ANY($1::int[])', [aclFileIds]);
     if (aclStorageKeys.length > 0) await pool.query('DELETE FROM public.file_storage_gc WHERE storage_key = ANY($1::text[])', [aclStorageKeys]);
+    if (aclWorkspaceId !== null) await pool.query('DELETE FROM public.workspaces WHERE id = $1', [aclWorkspaceId]);
     if (aclOtherChatId !== null) await pool.query('DELETE FROM public.chats WHERE id = $1', [aclOtherChatId]);
     if (aclChatId !== null) await pool.query('DELETE FROM public.chats WHERE id = $1', [aclChatId]);
     if (userId > 0) {
@@ -435,6 +445,53 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(personalDelete.status, 200, await personalDelete.text());
+  });
+
+  it('rechecks chat membership while listing chat and workspace media during revocation', async () => {
+    assert.ok(aclChatId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING",
+      [aclChatId, userId]
+    );
+    const workspace = await request('/workspaces', token, {
+      method: 'POST',
+      body: { name: `media_acl_${randomUUID().slice(0, 8)}`, color: '#2563eb' },
+    });
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.json));
+    aclWorkspaceId = Number(workspace.json.workspace.id);
+    const linkedChat = await request(`/workspaces/${aclWorkspaceId}/chats`, token, {
+      method: 'POST',
+      body: { chat_id: aclChatId },
+    });
+    assert.equal(linkedChat.status, 200, JSON.stringify(linkedChat.json));
+    const marker = `media_acl_revoke_${randomUUID()}`;
+    await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body) VALUES ($1, $2, $3)',
+      [aclChatId, userId, marker]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [aclChatId, userId]
+    );
+    const chatMedia = request(`/chats/${aclChatId}/media`, token);
+    const workspaceMedia = request(`/workspaces/${aclWorkspaceId}/media`, token);
+    await waitForLockWait('chat-media-member-acl-lock', 2);
+    await lockClient.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [aclChatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const [chatResult, workspaceResult] = await Promise.all([chatMedia, workspaceMedia]);
+    assert.equal(chatResult.status, 403, JSON.stringify(chatResult.json));
+    assert.equal(workspaceResult.status, 200, JSON.stringify(workspaceResult.json));
+    assert.equal(workspaceResult.json.chat_count, 0);
+    assert.equal(workspaceResult.json.items.some((item: any) => String(item.body).includes(marker)), false);
   });
 
   it('returns 503 when authoritative attachment-reference checks fail during deletion', async () => {

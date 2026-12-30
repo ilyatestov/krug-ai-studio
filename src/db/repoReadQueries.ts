@@ -710,6 +710,73 @@ export async function queryChatMessagesFromDb(opts: DbMessagesQueryOptions): Pro
   }
 }
 
+export async function queryChatMessagesWithAccessFromDb(
+  opts: DbMessagesQueryOptions,
+  userId: number
+): Promise<{ allowed: boolean; messages: MessageRecord[] } | null> {
+  if (!useAuthoritativePostgresReads() || getCustomDbBackendForTests()) return null;
+  try {
+    const result = await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* chat-media-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as
+        | { role: string; is_active: number | boolean }
+        | undefined;
+      if (!actor || Number(actor.is_active) !== 1) return { allowed: false, messages: [] };
+
+      if (actor.role !== 'admin') {
+        const membershipResult = await tx.execute(sql`
+          SELECT user_id
+          FROM public.chat_members
+          WHERE chat_id = ${opts.chatId} AND user_id = ${userId}
+          /* chat-media-member-acl-lock */
+          FOR SHARE
+        `);
+        if (!membershipResult.rows?.length) return { allowed: false, messages: [] };
+      }
+
+      const conditions = [eq(messages.chatId, opts.chatId), eq(messages.isDeleted, 0)];
+      if (opts.beforeId !== undefined && opts.beforeId !== null) {
+        conditions.push(lt(messages.id, opts.beforeId));
+      }
+      if (opts.afterId !== undefined && opts.afterId !== null) {
+        conditions.push(gt(messages.id, opts.afterId));
+      }
+      if (opts.senderId !== undefined && opts.senderId !== null && Number.isFinite(opts.senderId)) {
+        conditions.push(eq(messages.senderId, opts.senderId));
+      }
+      if (opts.dateFrom) {
+        const fromDate = new Date(opts.dateFrom);
+        if (!Number.isNaN(fromDate.getTime())) conditions.push(gte(messages.createdAt, fromDate));
+      }
+      if (opts.dateTo) {
+        const toDate = new Date(opts.dateTo);
+        if (!Number.isNaN(toDate.getTime())) conditions.push(lte(messages.createdAt, toDate));
+      }
+
+      const orderExpr = opts.order === 'asc' ? asc(messages.id) : desc(messages.id);
+      const limit = Math.min(200, Math.max(1, Number(opts.limit || 50)));
+      const offset = Math.max(0, Number(opts.offset || 0));
+      const rows = await tx.select()
+        .from(messages)
+        .where(and(...conditions))
+        .orderBy(orderExpr)
+        .limit(limit)
+        .offset(offset);
+      return { allowed: true, messages: rows.map(mapMessageRow) };
+    });
+    for (const message of result.messages) mergeMessageIntoMemDb(message);
+    return result;
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось получить материалы чата', 503, { cause: error });
+  }
+}
+
 export async function queryAuditLogFromDb(opts: { limit: number; userId?: number }): Promise<AuditLogRecord[] | null> {
   if (!isDbPersistenceActive() || getCustomDbBackendForTests()) return null;
   try {

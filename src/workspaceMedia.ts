@@ -7,6 +7,7 @@ import {
   isChatMemberOrAdminFromDb,
   isDbPersistenceActive,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import {
   getWorkspaceDetailFromPostgres,
@@ -146,18 +147,24 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
       return;
     }
     if (!(databaseAccess ?? isChatMember(chatId, userId)) && !viewerIsSystemAdmin) continue;
-    accessibleChatCount += 1;
-
     const chatTitle = resolveChatTitleForViewer(chat, getChatMembers(chatId), userId) || `Чат #${chatId}`;
     let messages: MessageRecord[];
     if (isDbPersistenceActive()) {
       messages = [];
       let beforeId: number | null = null;
-      while (scannedMessageCount < MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) {
-        const pageLimit = Math.min(200, MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES - scannedMessageCount);
+      let accessRetained = true;
+      while (scannedMessageCount + messages.length < MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) {
+        const pageLimit = Math.min(200, MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES - scannedMessageCount - messages.length);
         let page: MessageRecord[] | null;
         try {
-          page = await queryChatMessagesFromDb({
+          const securePage = await queryChatMessagesWithAccessFromDb({
+            chatId, limit: pageLimit, beforeId, order: 'desc',
+          }, userId);
+          if (securePage && !securePage.allowed) {
+            accessRetained = false;
+            break;
+          }
+          page = securePage?.messages ?? await queryChatMessagesFromDb({
             chatId, limit: pageLimit, beforeId, order: 'desc',
           });
         } catch {
@@ -169,14 +176,16 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
           return;
         }
         messages.push(...page);
-        scannedMessageCount += page.length;
         if (page.length > 0) beforeId = page[page.length - 1]!.id;
         if (page.length < pageLimit) break;
       }
+      if (!accessRetained) continue;
+      scannedMessageCount += messages.length;
       if (scannedMessageCount >= MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) scanTruncated = true;
     } else {
       messages = getChatMessages(chatId);
     }
+    accessibleChatCount += 1;
 
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];

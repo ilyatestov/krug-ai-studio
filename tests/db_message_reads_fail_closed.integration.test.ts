@@ -13,6 +13,7 @@ let chatId = 0;
 let messageId = 0;
 let russianMessageId = 0;
 const postedMessageIds: number[] = [];
+const createdUserIds: number[] = [];
 let lockClient: PoolClient | null = null;
 const previousStatementTimeout = process.env.KRUG_PG_STATEMENT_TIMEOUT_MS;
 const enabled = process.env.KRUG_RUN_POSTGRES_INTEGRATION_TESTS === '1' && Boolean(
@@ -135,6 +136,8 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     if (russianMessageId > 0) await pool.query('DELETE FROM public.messages WHERE id = $1', [russianMessageId]);
     if (postedMessageIds.length > 0) await pool.query('DELETE FROM public.messages WHERE id = ANY($1::int[])', [postedMessageIds]);
     if (chatId > 0) await pool.query('DELETE FROM public.chats WHERE id = $1', [chatId]);
+    if (userId > 0) await pool.query('DELETE FROM public.chats WHERE created_by = $1', [userId]);
+    if (createdUserIds.length > 0) await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [createdUserIds]);
     if (userId > 0) await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
@@ -253,6 +256,41 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     const result = await taskListing;
     assert.equal(result.status, 403, JSON.stringify(result.json));
     assert.equal(JSON.stringify(result.json).includes(marker), false);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
+  it('does not expose the chat roster when membership revocation races with roster loading', async () => {
+    const suffix = randomUUID().replace(/-/g, '');
+    const peerResult = await pool.query(
+      'INSERT INTO public.users (username, password_hash, salt) VALUES ($1, $2, $3) RETURNING id',
+      [`roster_peer_${suffix}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    const peerId = Number(peerResult.rows[0].id);
+    createdUserIds.push(peerId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member')",
+      [chatId, peerId]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const rosterRequest = request(`/chats/${chatId}/members`, token);
+    await waitForLockWait('chat-roster-member-acl-lock');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await rosterRequest;
+    assert.equal(result.status, 403, JSON.stringify(result.json));
+    assert.equal(JSON.stringify(result.json).includes(`roster_peer_${suffix}`), false);
     await pool.query(
       "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
       [chatId, userId]

@@ -3,7 +3,7 @@ import { db as pgDb } from './index.ts';
 import { mapChatRow, mapMessageRow, mergeMessageIntoMemDb, toIso } from './repoMappers.ts';
 import { DatabasePersistenceError, getCustomDbBackendForTests, isDbPersistenceActive, type DbMessagesQueryOptions, type DrizzleExecutor } from './repoTypes.ts';
 import { auditLog, chatMembers, chatTasks, chats, fileStorageGc, files, messages, pushSubscriptions, users } from './schema.ts';
-import type { AuditLogRecord, ChatRecord, FileRecord, MessageRecord } from '../store.ts';
+import type { AuditLogRecord, ChatMemberRecord, ChatRecord, FileRecord, MessageRecord } from '../store.ts';
 
 
 function mapDbFileRow(row: typeof files.$inferSelect): FileRecord {
@@ -779,6 +779,87 @@ export async function queryChatMessagesWithAccessFromDb(
     return result;
   } catch (error) {
     throw new DatabasePersistenceError('Не удалось получить материалы чата', 503, { cause: error });
+  }
+}
+
+export async function listChatMembersWithAccessFromDb(
+  chatId: number,
+  userId: number
+): Promise<{ allowed: boolean; viewerIsAdmin: boolean; members: Array<ChatMemberRecord & {
+  username: string;
+  display_name: string | null;
+  avatar_path: string | null;
+  privacy_online_visible: number;
+}> } | null> {
+  if (!useAuthoritativePostgresReads() || getCustomDbBackendForTests()) return null;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* chat-roster-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as
+        | { role: string; is_active: number | boolean }
+        | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        return { allowed: false, viewerIsAdmin: false, members: [] };
+      }
+
+      const chatResult = await tx.execute(sql`
+        SELECT id
+        FROM public.chats
+        WHERE id = ${chatId}
+        FOR SHARE
+      `);
+      if (!chatResult.rows?.length) return { allowed: false, viewerIsAdmin: false, members: [] };
+
+      if (actor.role !== 'admin') {
+        const membershipResult = await tx.execute(sql`
+          SELECT user_id
+          FROM public.chat_members
+          WHERE chat_id = ${chatId} AND user_id = ${userId}
+          /* chat-roster-member-acl-lock */
+          FOR SHARE
+        `);
+        if (!membershipResult.rows?.length) return { allowed: false, viewerIsAdmin: false, members: [] };
+      }
+
+      const result = await tx.execute(sql`
+        SELECT cm.chat_id, cm.user_id, cm.role, cm.joined_at, cm.last_read_at,
+               u.username, u.display_name, u.avatar_path, u.privacy_online_visible
+        FROM public.chat_members cm
+        JOIN public.users u ON u.id = cm.user_id
+        WHERE cm.chat_id = ${chatId}
+        ORDER BY cm.id ASC
+      `);
+      return {
+        allowed: true,
+        viewerIsAdmin: actor.role === 'admin',
+        members: (result.rows ?? []).map((row) => {
+          const member = row as {
+            chat_id: number; user_id: number; role: string; joined_at: Date | string;
+            last_read_at: Date | string | null; username: string; display_name: string | null;
+            avatar_path: string | null; privacy_online_visible: number | boolean;
+          };
+          return {
+            chat_id: Number(member.chat_id),
+            user_id: Number(member.user_id),
+            role: member.role as ChatMemberRecord['role'],
+            joined_at: toIso(member.joined_at),
+            last_read_at: member.last_read_at === null ? null : toIso(member.last_read_at),
+            username: member.username,
+            display_name: member.display_name,
+            avatar_path: member.avatar_path,
+            privacy_online_visible: Number(member.privacy_online_visible),
+          };
+        }),
+      };
+    });
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось получить состав участников чата', 503, { cause: error });
   }
 }
 

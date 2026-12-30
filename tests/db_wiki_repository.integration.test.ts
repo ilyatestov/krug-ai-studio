@@ -8,6 +8,7 @@ import {
   createWikiPageInPostgres,
   deleteWikiPageFromPostgres,
   getWikiPageFromPostgres,
+  listAccessibleWikiPagesForUserFromPostgres,
   listWikiPagesFromPostgres,
   listWikiRevisionsFromPostgres,
   restoreWikiRevisionInPostgres,
@@ -137,5 +138,53 @@ describe('PostgreSQL Wiki repository', { skip: !enabled }, () => {
     assert.equal(revisions?.length, 50);
     assert.equal(revisions?.[0]?.version, 52);
     assert.equal(revisions?.at(-1)?.version, 3);
+  });
+
+  it('lists only Wiki pages from current workspace memberships and grants system admins global visibility', async () => {
+    await runPendingMigrations();
+    const suffix = randomUUID().replace(/-/g, '');
+    const users = await pool.query(
+      `INSERT INTO public.users (username, password_hash, salt)
+       VALUES ($1, $2, $3), ($4, $5, $6)
+       RETURNING id, username`,
+      [`wiki_search_a_${suffix}`, 'integration-test-hash', 'integration-test-salt',
+        `wiki_search_b_${suffix}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    const actorId = Number(users.rows.find((row) => row.username === `wiki_search_a_${suffix}`)!.id);
+    const otherId = Number(users.rows.find((row) => row.username === `wiki_search_b_${suffix}`)!.id);
+    createdUserIds.push(actorId, otherId);
+    const now = new Date().toISOString();
+    const workspaceA = await createWorkspaceInPostgres({
+      name: 'Wiki search A', description: null, color: '#2563eb',
+      ownerId: actorId, inviteCode: `wiki_search_a_${suffix}`, now,
+    });
+    const workspaceB = await createWorkspaceInPostgres({
+      name: 'Wiki search B', description: null, color: '#7c3aed',
+      ownerId: otherId, inviteCode: `wiki_search_b_${suffix}`, now,
+    });
+    createdWorkspaceIds.push(workspaceA, workspaceB);
+    const pageA = await createWikiPageInPostgres({
+      workspaceId: workspaceA, parentId: null, title: 'Private A', content: 'Workspace A content',
+      linkedChatIds: [], linkedTaskIds: [], actorUserId: actorId, now,
+    });
+    const pageB = await createWikiPageInPostgres({
+      workspaceId: workspaceB, parentId: null, title: 'Private B', content: 'Workspace B content',
+      linkedChatIds: [], linkedTaskIds: [], actorUserId: otherId, now,
+    });
+
+    const memberView = await listAccessibleWikiPagesForUserFromPostgres(actorId);
+    assert.equal(memberView.sysAdmin, false);
+    assert.deepEqual(memberView.pages.map((page) => page.id), [pageA.id]);
+
+    await pool.query('DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2', [workspaceA, actorId]);
+    const revokedView = await listAccessibleWikiPagesForUserFromPostgres(actorId);
+    assert.equal(revokedView.pages.length, 0);
+
+    await pool.query("UPDATE public.users SET role = 'admin' WHERE id = $1", [actorId]);
+    const adminView = await listAccessibleWikiPagesForUserFromPostgres(actorId);
+    assert.equal(adminView.sysAdmin, true);
+    const adminPageIds = new Set(adminView.pages.map((page) => page.id));
+    assert.equal(adminPageIds.has(pageA.id), true);
+    assert.equal(adminPageIds.has(pageB.id), true);
   });
 });

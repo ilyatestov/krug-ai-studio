@@ -358,6 +358,45 @@ export async function readWikiWorkspaceSnapshotFromPostgres(input: {
   });
 }
 
+export async function listAccessibleWikiPagesForUserFromPostgres(
+  actorUserId: number
+): Promise<{ sysAdmin: boolean; pages: WikiPageRow[] }> {
+  return inTransaction(async (client) => {
+    const user = await client.query(
+      'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+      [actorUserId]
+    );
+    if (!user.rows[0] || Number(user.rows[0].is_active) !== 1) {
+      return { sysAdmin: false, pages: [] };
+    }
+
+    const sysAdmin = user.rows[0].role === 'admin';
+    const workspaceRows = sysAdmin
+      ? await client.query('SELECT id FROM public.workspaces ORDER BY id FOR SHARE')
+      : await client.query(
+        `SELECT workspace_id
+         FROM public.workspace_members
+         WHERE user_id = $1
+         /* wiki-search-workspace-acl-lock */
+         ORDER BY workspace_id
+         FOR SHARE`,
+        [actorUserId]
+      );
+    const workspaceIds = workspaceRows.rows.map((row) => Number(sysAdmin ? row.id : row.workspace_id));
+    if (workspaceIds.length === 0) return { sysAdmin, pages: [] };
+
+    const pageRows = await client.query(
+      `SELECT id, workspace_id, parent_id, title, content, linked_chat_ids_json, linked_task_ids_json,
+              version, created_by, updated_by, created_at, updated_at
+       FROM public.wiki_pages
+       WHERE workspace_id = ANY($1::int[])
+       ORDER BY workspace_id ASC, title ASC, id ASC`,
+      [workspaceIds]
+    );
+    return { sysAdmin, pages: pageRows.rows.map(mapPage) };
+  });
+}
+
 export async function getWikiPageFromPostgres(workspaceId: number, pageId: number): Promise<WikiPageRow | null> {
   try {
     const result = await pool.query(

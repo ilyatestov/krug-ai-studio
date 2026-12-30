@@ -4,6 +4,8 @@ import { GoogleGenAI } from '@google/genai';
 import { getClientIp, requireAdmin, requireUser, type AuthenticatedRequest } from './auth.ts';
 import { isSystemAdmin } from './chatService.ts';
 import { fetchChatAndMembersFromDb, isChatMemberOrAdminFromDb, isDbPersistenceActive, listUserChatIdsFromDb } from './db/repository.ts';
+import { isPostgresWorkspacePersistenceActive } from './db/workspaceRepository.ts';
+import { listAccessibleWikiPagesForUserFromPostgres } from './db/wikiRepository.ts';
 import { isChatE2eeEnabled } from './e2ee.ts';
 import { decryptBuffer } from './fileService.ts';
 import { logAction } from './logging.ts';
@@ -489,10 +491,21 @@ aiRouter.post('/search', requireUser, async (req: AuthenticatedRequest, res: Res
     });
 
   // Strictly only wiki pages in workspaces the caller can access
-  const wikiPages = listAccessibleWikiPagesForUser(userId, sysAdmin)
+  let wikiPages: ReturnType<typeof listAccessibleWikiPagesForUser>;
+  if (isPostgresWorkspacePersistenceActive()) {
+    try {
+      wikiPages = (await listAccessibleWikiPagesForUserFromPostgres(userId)).pages;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить доступ к страницам Wiki' });
+      return;
+    }
+  } else {
+    wikiPages = listAccessibleWikiPagesForUser(userId, sysAdmin);
+  }
+  const sortedWikiPages = wikiPages
     .sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''))
     .slice(0, MAX_SEARCH_WIKI_CANDIDATES);
-  for (const p of wikiPages) {
+  for (const p of sortedWikiPages) {
     const content = `${p.title}\n${p.content || ''}`.trim().slice(0, 800);
     candidates.push({
       kind: 'wiki',

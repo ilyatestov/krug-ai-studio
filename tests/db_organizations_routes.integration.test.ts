@@ -975,4 +975,99 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     assert.equal((await request('DELETE', `/orgs/${organizationId}`, { token: successor.token })).status, 200);
     assert.equal((await request('GET', `/orgs/${organizationId}`, { token: owner.token })).status, 404);
   });
+
+  it('uses live PostgreSQL workspace access when AI search indexes Wiki pages', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const admin = await registerUser(`ai_admin_${suffix}`);
+    const owner = await registerUser(`ai_owner_${suffix}`);
+    const marker = `ai_private_wiki_${randomUUID()}`;
+    let workspaceId = 0;
+    const userIds = [admin.userId, owner.userId];
+    const { db: store } = await import('../src/store.ts');
+    const wiki = await import('../src/wiki.ts');
+    const wikiBefore = wiki.exportWikiSnapshotFromMemory();
+    const ai = await import('../src/ai.ts');
+    const seenEmbedTexts: string[] = [];
+    try {
+      await pool.query("UPDATE public.users SET role = 'admin' WHERE id = $1", [admin.userId]);
+      const cachedAdmin = store.users.get(admin.userId);
+      assert.ok(cachedAdmin);
+      cachedAdmin.role = 'admin';
+      ai.setAiRunnerForTests({
+        async generateText({ input }) { return input; },
+        async embedTexts({ texts }) {
+          seenEmbedTexts.push(...texts);
+          return texts.map(() => [1, 0]);
+        },
+        async transcribeAudio() { return ''; },
+      });
+
+      const policy = await request('PUT', '/ai/admin/policy', {
+        token: admin.token,
+        body: { enabled: true, semantic_search_enabled: true },
+      });
+      assert.equal(policy.status, 200, JSON.stringify(policy.json));
+      const consent = await request('PUT', '/ai/consent', { token: owner.token, body: { opt_in: true } });
+      assert.equal(consent.status, 200, JSON.stringify(consent.json));
+
+      const workspace = await request('POST', '/workspaces', {
+        token: owner.token, body: { name: `AI Wiki ACL ${suffix}`, color: '#2563eb' },
+      });
+      assert.equal(workspace.status, 200, JSON.stringify(workspace.json));
+      workspaceId = Number(workspace.json.workspace.id);
+      const createdPage = await request('POST', `/workspaces/${workspaceId}/wiki`, {
+        token: owner.token, body: { title: `Private ${suffix}`, content: marker },
+      });
+      assert.equal(createdPage.status, 200, JSON.stringify(createdPage.json));
+      const { listWikiPagesFromPostgres } = await import('../src/db/wikiRepository.ts');
+      const [stalePage] = await listWikiPagesFromPostgres(workspaceId);
+      assert.ok(stalePage);
+      wiki.restoreWikiSnapshot({
+        pages: [[stalePage.id, stalePage]],
+        revisions: [],
+        pageSeq: stalePage.id,
+        revisionSeq: 0,
+      });
+
+      let cachedMembers = store.workspaceMembers.get(workspaceId);
+      if (!cachedMembers) {
+        cachedMembers = new Map();
+        store.workspaceMembers.set(workspaceId, cachedMembers);
+      }
+      cachedMembers.set(owner.userId, {
+        workspace_id: workspaceId,
+        user_id: owner.userId,
+        role: 'owner',
+        joined_at: new Date().toISOString(),
+      });
+
+      const beforeRevoke = await request('POST', '/ai/search', {
+        token: owner.token, body: { query: marker.slice(0, 16), limit: 10 },
+      });
+      assert.equal(beforeRevoke.status, 200, JSON.stringify(beforeRevoke.json));
+      assert.ok(beforeRevoke.json.results.some((result: any) =>
+        result.kind === 'wiki' && result.id === stalePage.id));
+      assert.ok(seenEmbedTexts.some((text) => text.includes(marker)));
+
+      await pool.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, owner.userId]
+      );
+      assert.equal(cachedMembers.has(owner.userId), true, 'the test must preserve the stale local membership cache');
+      seenEmbedTexts.length = 0;
+      const afterRevoke = await request('POST', '/ai/search', {
+        token: owner.token, body: { query: marker.slice(0, 16), limit: 10 },
+      });
+      assert.equal(afterRevoke.status, 200, JSON.stringify(afterRevoke.json));
+      assert.equal(afterRevoke.json.results.some((result: any) =>
+        result.kind === 'wiki' && result.id === stalePage.id), false);
+      assert.equal(seenEmbedTexts.some((text) => text.includes(marker)), false);
+    } finally {
+      ai.resetAiForTests();
+      wiki.restoreWikiSnapshot(wikiBefore);
+      if (workspaceId > 0) await pool.query('DELETE FROM public.workspaces WHERE id = $1', [workspaceId]);
+      await pool.query('DELETE FROM public.chats WHERE created_by = ANY($1::int[])', [userIds]);
+      await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
+    }
+  });
 });

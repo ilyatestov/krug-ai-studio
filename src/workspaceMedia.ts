@@ -10,11 +10,8 @@ import {
   queryChatMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import {
-  getWorkspaceDetailFromPostgres,
-  getWorkspaceFromPostgres,
-  getWorkspaceRoleFromPostgres,
+  getAuthorizedWorkspaceDetailFromPostgres,
   isPostgresWorkspacePersistenceActive,
-  isSystemAdminFromPostgres,
 } from './db/workspaceRepository.ts';
 import { extractAllHttpUrls } from './linkPreview.ts';
 import {
@@ -84,22 +81,17 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
 
   if (isPostgresWorkspacePersistenceActive()) {
     try {
-      const [ws, role, sysAdmin] = await Promise.all([
-        getWorkspaceFromPostgres(wsId),
-        getWorkspaceRoleFromPostgres(wsId, userId),
-        isSystemAdminFromPostgres(userId),
-      ]);
-      if (!ws) {
+      const snapshot = await getAuthorizedWorkspaceDetailFromPostgres(wsId, userId);
+      if (snapshot.status === 'workspace_missing') {
         res.status(404).json({ detail: 'Рабочее пространство не найдено' });
         return;
       }
-      if (!role && !sysAdmin) {
+      if (snapshot.status === 'forbidden') {
         res.status(403).json({ detail: 'Нет доступа к этому рабочему пространству' });
         return;
       }
-      viewerIsSystemAdmin = sysAdmin;
-      const detail = await getWorkspaceDetailFromPostgres(wsId, userId);
-      linkedChatIds = (detail?.chats || []).map((c) => Number(c.chat_id)).filter((id) => id > 0);
+      viewerIsSystemAdmin = snapshot.isSystemAdmin;
+      linkedChatIds = (snapshot.workspace?.chats || []).map((c) => Number(c.chat_id)).filter((id) => id > 0);
     } catch {
       res.status(503).json({ detail: 'Сервис рабочих пространств временно недоступен' });
       return;

@@ -9,6 +9,7 @@ import {
   addWorkspaceMemberInPostgres,
   createWorkspaceInPostgres,
   deleteWorkspaceInPostgres,
+  getAuthorizedWorkspaceDetailFromPostgres,
   getWorkspaceDetailFromPostgres,
   getWorkspaceFromPostgres,
   getWorkspaceMemberIdsFromPostgres,
@@ -114,12 +115,20 @@ async function getWorkspaceDbAccess(
 }
 
 async function respondWithWorkspaceDbDetail(workspaceId: number, userId: number, res: Response): Promise<void> {
-  const workspace = await getWorkspaceDetailFromPostgres(workspaceId, userId);
-  if (!workspace) {
+  const snapshot = await getAuthorizedWorkspaceDetailFromPostgres(workspaceId, userId);
+  if (snapshot.status === 'workspace_missing') {
     res.status(404).json({ detail: 'Рабочее пространство не найдено' });
     return;
   }
-  res.json({ workspace });
+  if (snapshot.status === 'forbidden') {
+    res.status(403).json({ detail: 'Нет доступа к этому рабочему пространству' });
+    return;
+  }
+  if (!snapshot.workspace) {
+    res.status(503).json({ detail: 'Сервис рабочих пространств временно недоступен' });
+    return;
+  }
+  res.json({ workspace: snapshot.workspace });
 }
 
 function linkMember(wsId: number, record: WorkspaceMemberRecord): void {
@@ -396,15 +405,6 @@ workspacesRouter.get('/:workspace_id', requireUser, async (req: AuthenticatedReq
   const userId = req.userId!;
   if (isPostgresWorkspacePersistenceActive()) {
     try {
-      const access = await getWorkspaceDbAccess(wsId, userId);
-      if (!access.exists) {
-        res.status(404).json({ detail: 'Рабочее пространство не найдено' });
-        return;
-      }
-      if (!access.role && !access.isSystemAdmin) {
-        res.status(403).json({ detail: 'Нет доступа к этому рабочему пространству' });
-        return;
-      }
       await respondWithWorkspaceDbDetail(wsId, userId, res);
     } catch (error) {
       sendWorkspaceDbError(error, res);

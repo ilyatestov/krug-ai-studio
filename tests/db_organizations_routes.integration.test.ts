@@ -290,6 +290,34 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     assert.equal((await request('GET', `/workspaces/${workspaceId}/wiki`, { token: member.token })).status, 200);
     assert.equal((await request('GET', `/chats/${chatId}/messages`, { token: member.token })).status, 403);
 
+    const workspaceReadLockClient = await pool.connect();
+    try {
+      await workspaceReadLockClient.query('BEGIN');
+      await workspaceReadLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const workspaceReads = [
+        request('GET', `/workspaces/${workspaceId}`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/media`, { token: member.token }),
+      ];
+      await waitForLockWait('workspace-detail-member-acl-lock', workspaceReads.length);
+      await workspaceReadLockClient.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, member.userId]
+      );
+      await workspaceReadLockClient.query('COMMIT');
+      const revokedReads = await Promise.all(workspaceReads);
+      assert.deepEqual(revokedReads.map((result) => result.status), [403, 403]);
+    } finally {
+      await workspaceReadLockClient.query('ROLLBACK').catch(() => {});
+      workspaceReadLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
+
     const uploadedFile = await request('POST', '/files/upload', {
       token: owner.token,
       body: {

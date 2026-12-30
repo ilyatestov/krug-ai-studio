@@ -230,6 +230,35 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     );
   });
 
+  it('does not expose chat tasks when membership revocation races with task listing', async () => {
+    const marker = `task-revocation-race-${randomUUID()}`;
+    await pool.query(
+      'INSERT INTO public.chat_tasks (chat_id, title, created_by) VALUES ($1, $2, $3)',
+      [chatId, marker, userId]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const taskListing = request(`/chats/${chatId}/tasks`, token);
+    await waitForLockWait('task-member-acl-lock');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await taskListing;
+    assert.equal(result.status, 403, JSON.stringify(result.json));
+    assert.equal(JSON.stringify(result.json).includes(marker), false);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
   it('does not reintroduce a stale cached message after PostgreSQL marks it deleted', async () => {
     assert.ok(messageId > 0);
     const warm = await request(`/chats/${chatId}/messages?limit=20`, token);

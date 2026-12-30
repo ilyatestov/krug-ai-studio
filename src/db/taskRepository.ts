@@ -29,6 +29,31 @@ function mapTask(row: Record<string, unknown>): ChatTaskRecord {
   };
 }
 
+function mapTaskRows(rows: Array<Record<string, unknown>>): {
+  tasks: ChatTaskWithNames[];
+  stats: { total: number; done: number; open: number };
+} {
+  const tasks = rows.map((row) => ({
+    ...mapTask(row),
+    created_by_name: (row.created_by_display_name as string | null) || (row.created_by_username as string | null) || `#${row.created_by}`,
+    assignee_name: row.assignee_id === null ? null : ((row.assignee_display_name as string | null) || (row.assignee_username as string | null) || `#${row.assignee_id}`),
+    completed_by_name: row.completed_by === null ? null : ((row.completed_by_display_name as string | null) || (row.completed_by_username as string | null) || `#${row.completed_by}`),
+  }));
+  const done = tasks.reduce((count, task) => count + (task.is_done ? 1 : 0), 0);
+  return { tasks, stats: { total: tasks.length, done, open: tasks.length - done } };
+}
+
+const CHAT_TASK_LIST_SQL = `SELECT t.*,
+  creator.display_name AS created_by_display_name, creator.username AS created_by_username,
+  assignee.display_name AS assignee_display_name, assignee.username AS assignee_username,
+  completer.display_name AS completed_by_display_name, completer.username AS completed_by_username
+ FROM public.chat_tasks t
+ LEFT JOIN public.users creator ON creator.id = t.created_by
+ LEFT JOIN public.users assignee ON assignee.id = t.assignee_id
+ LEFT JOIN public.users completer ON completer.id = t.completed_by
+ WHERE t.chat_id = $1
+ ORDER BY t.is_done ASC, t.id DESC`;
+
 function persistenceError(error: unknown): DatabasePersistenceError {
   return new DatabasePersistenceError('Не удалось выполнить операцию с задачами в PostgreSQL', 503, {
     cause: error,
@@ -91,7 +116,10 @@ async function lockTaskActorAccess(
   if (!chat) throw new TaskRepositoryActionError('Чат не найден', 404);
 
   const memberResult = await client.query(
-    'SELECT role FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR SHARE',
+    `SELECT role FROM public.chat_members
+     WHERE chat_id = $1 AND user_id = $2
+     /* task-member-acl-lock */
+     FOR SHARE`,
     [chatId, userId]
   );
   const memberRole = memberResult.rows[0]?.role == null ? null : String(memberResult.rows[0].role);
@@ -236,30 +264,26 @@ export async function listChatTasksFromPostgres(chatId: number): Promise<{
 }> {
   await ensureLegacySnapshotTasksImported();
   try {
-    const result = await pool.query(
-      `SELECT t.*,
-        creator.display_name AS created_by_display_name, creator.username AS created_by_username,
-        assignee.display_name AS assignee_display_name, assignee.username AS assignee_username,
-        completer.display_name AS completed_by_display_name, completer.username AS completed_by_username
-       FROM public.chat_tasks t
-       LEFT JOIN public.users creator ON creator.id = t.created_by
-       LEFT JOIN public.users assignee ON assignee.id = t.assignee_id
-       LEFT JOIN public.users completer ON completer.id = t.completed_by
-       WHERE t.chat_id = $1
-       ORDER BY t.is_done ASC, t.id DESC`,
-      [chatId]
-    );
-    const tasks = result.rows.map((row) => ({
-      ...mapTask(row),
-      created_by_name: (row.created_by_display_name as string | null) || (row.created_by_username as string | null) || `#${row.created_by}`,
-      assignee_name: row.assignee_id === null ? null : ((row.assignee_display_name as string | null) || (row.assignee_username as string | null) || `#${row.assignee_id}`),
-      completed_by_name: row.completed_by === null ? null : ((row.completed_by_display_name as string | null) || (row.completed_by_username as string | null) || `#${row.completed_by}`),
-    }));
-    const done = tasks.reduce((count, task) => count + (task.is_done ? 1 : 0), 0);
-    return { tasks, stats: { total: tasks.length, done, open: tasks.length - done } };
+    const result = await pool.query(CHAT_TASK_LIST_SQL, [chatId]);
+    return mapTaskRows(result.rows);
   } catch (error) {
     throw persistenceError(error);
   }
+}
+
+export async function listChatTasksForActorFromPostgres(
+  chatId: number,
+  actorUserId: number
+): Promise<{
+  tasks: ChatTaskWithNames[];
+  stats: { total: number; done: number; open: number };
+}> {
+  await ensureLegacySnapshotTasksImported();
+  return inTransaction(async (client) => {
+    await lockTaskActorAccess(client, chatId, actorUserId);
+    const result = await client.query(CHAT_TASK_LIST_SQL, [chatId]);
+    return mapTaskRows(result.rows);
+  });
 }
 
 export async function createChatTaskInPostgres(input: {

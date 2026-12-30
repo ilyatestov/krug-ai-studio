@@ -49,6 +49,7 @@ export function createCallController({
   let activeCallId = null;
   let callQuality = null;
   let isReconnecting = false;
+  let joinSeq = 0;
   let participants = new Map();
   const peers = new Map();
   const remoteStreams = new Map();
@@ -56,12 +57,7 @@ export function createCallController({
   const prevInboundStats = new Map();
   const activeCallsByChat = new Map();
 
-  function stopTimer() {
-    if (timerId) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-  }
+  const stopTimer = () => { if (timerId) { clearInterval(timerId); timerId = null; } };
 
   function startTimer(startedAtIso) {
     stopTimer();
@@ -201,39 +197,21 @@ export function createCallController({
   }
 
   async function pollCallStats() {
-    if (!activeChatId || peers.size === 0) return;
+    const seq = joinSeq;
+    const chatId = activeChatId;
+    if (!chatId || peers.size === 0) return;
     const quality = await pollPeersCallStats(peers, prevInboundStats);
-    if (quality) {
-      callQuality = quality;
-      updateQualityUi();
-      void applyAdaptiveBitrateForPeers(peers, quality.level, callConfig);
-    }
+    if (seq !== joinSeq || activeChatId !== chatId || !quality) return;
+    callQuality = quality;
+    updateQualityUi();
+    void applyAdaptiveBitrateForPeers(peers, quality.level, callConfig);
   }
 
-  function stopStatsPolling() {
-    if (statsTimerId) {
-      clearInterval(statsTimerId);
-      statsTimerId = null;
-    }
-  }
-
-  function startStatsPolling() {
-    stopStatsPolling();
-    statsTimerId = setInterval(() => {
-      void pollCallStats();
-    }, STATS_POLL_INTERVAL_MS);
-  }
-
-  function sendMediaState() {
-    if (!activeChatId) return;
-    realtime.sendWs({
-      event: 'call_media_state',
-      chat_id: activeChatId,
-      audio: localAudioEnabled,
-      video: localVideoEnabled,
-      screen: localScreenEnabled,
-    });
-  }
+  const stopStatsPolling = () => { if (statsTimerId) { clearInterval(statsTimerId); statsTimerId = null; } };
+  const startStatsPolling = () => { stopStatsPolling(); statsTimerId = setInterval(() => { void pollCallStats(); }, STATS_POLL_INTERVAL_MS); };
+  const sendMediaState = () => {
+    if (activeChatId) realtime.sendWs({ event: 'call_media_state', chat_id: activeChatId, audio: localAudioEnabled, video: localVideoEnabled, screen: localScreenEnabled });
+  };
 
   function replaceOutgoingVideoTrack(track) {
     replacePeerVideoTrack(peers, track, localStream);
@@ -242,15 +220,15 @@ export function createCallController({
   async function createPeerConnection(peerId) {
     const existing = peers.get(peerId);
     if (existing) return existing;
+    const seq = joinSeq;
+    const callChatId = activeChatId;
+    if (!callChatId) return null;
     const cfg = await ensureCallConfig();
-    if (typeof RTCPeerConnection === 'undefined') {
-      showToast('Браузер не поддерживает WebRTC');
-      return null;
-    }
-    const pc = new RTCPeerConnection({
-      iceServers: cfg.iceServers,
-      iceTransportPolicy: cfg.iceTransportPolicy,
-    });
+    if (seq !== joinSeq || activeChatId !== callChatId) return null;
+    const raced = peers.get(peerId);
+    if (raced) return raced;
+    if (typeof RTCPeerConnection === 'undefined') { showToast('Браузер не поддерживает WebRTC'); return null; }
+    const pc = new RTCPeerConnection({ iceServers: cfg.iceServers, iceTransportPolicy: cfg.iceTransportPolicy });
     peers.set(peerId, pc);
 
     if (localStream) {
@@ -310,19 +288,17 @@ export function createCallController({
 
   async function negotiateWithPeer(peerId) {
     const myId = Number(state.currentUser?.id || 0);
-    if (!myId || myId === peerId || myId > peerId) return;
+    const seq = joinSeq;
+    const callChatId = activeChatId;
+    if (!myId || !callChatId || myId === peerId || myId > peerId) return;
     const pc = await createPeerConnection(peerId);
-    if (!pc || !activeChatId) return;
+    if (!pc || seq !== joinSeq || activeChatId !== callChatId) return;
     try {
       const offer = await pc.createOffer();
+      if (seq !== joinSeq || activeChatId !== callChatId) return;
       await pc.setLocalDescription(offer);
-      realtime.sendWs({
-        event: 'call_signal',
-        chat_id: activeChatId,
-        to_user_id: peerId,
-        signal_type: 'offer',
-        payload: offer,
-      });
+      if (seq !== joinSeq || activeChatId !== callChatId) return;
+      realtime.sendWs({ event: 'call_signal', chat_id: callChatId, to_user_id: peerId, signal_type: 'offer', payload: offer });
     } catch {}
   }
 
@@ -346,41 +322,35 @@ export function createCallController({
     if (activeChatId && activeChatId !== targetChatId) {
       leaveCall({ notifyServer: true });
     }
+    const seq = ++joinSeq;
     activeChatId = targetChatId;
     state.activeCall = { chatId: targetChatId, mode };
     state.incomingCall = null;
     renderIncoming();
 
-    localStream = await acquireLocalMedia(mode);
+    const acquired = await acquireLocalMedia(mode);
+    if (seq !== joinSeq || activeChatId !== targetChatId) {
+      stopMediaStreamTracks(acquired);
+      return;
+    }
+    localStream = acquired;
     localAudioEnabled = Boolean(localStream && localStream.getAudioTracks().length > 0);
     localVideoEnabled = Boolean(localStream && localStream.getVideoTracks().length > 0);
     localScreenEnabled = false;
-    if (!localStream) {
-      showToast('Нет доступа к микрофону/камере — подключение в режиме прослушивания');
-    }
+    if (!localStream) showToast('Нет доступа к микрофону/камере — подключение в режиме прослушивания');
 
     startTimer();
     startStatsPolling();
     iceResilience.attachNetworkListeners();
     renderOverlay();
-    realtime.sendWs({
-      event: 'call_join',
-      chat_id: targetChatId,
-      mode,
-      audio: localAudioEnabled,
-      video: localVideoEnabled,
-      screen: false,
-    });
+    realtime.sendWs({ event: 'call_join', chat_id: targetChatId, mode, audio: localAudioEnabled, video: localVideoEnabled, screen: false });
     updateCallButtonState();
   }
 
-  function stopScreenTracks() {
-    stopMediaStreamTracks(screenStream);
-    screenStream = null;
-    localScreenEnabled = false;
-  }
+  const stopScreenTracks = () => { stopMediaStreamTracks(screenStream); screenStream = null; localScreenEnabled = false; };
 
   function leaveCall({ notifyServer = true } = {}) {
+    joinSeq += 1;
     const prevChatId = activeChatId;
     stopTimer();
     stopStatsPolling();
@@ -440,8 +410,11 @@ export function createCallController({
       showToast('Камера недоступна');
       return;
     }
+    const seq = joinSeq;
+    const callChatId = activeChatId;
     try {
       const camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      if (seq !== joinSeq || activeChatId !== callChatId) { stopMediaStreamTracks(camStream); return; }
       const vt = camStream.getVideoTracks()[0];
       if (!vt) return;
       if (!localStream) localStream = camStream;
@@ -451,7 +424,7 @@ export function createCallController({
       sendMediaState();
       renderOverlay();
     } catch {
-      showToast('Не удалось получить доступ к камере');
+      if (seq === joinSeq && activeChatId === callChatId) showToast('Не удалось получить доступ к камере');
     }
   }
 
@@ -459,8 +432,7 @@ export function createCallController({
     if (!activeChatId) return;
     if (localScreenEnabled) {
       stopScreenTracks();
-      const fallbackCam = localVideoEnabled && localStream ? localStream.getVideoTracks()[0] || null : null;
-      replaceOutgoingVideoTrack(fallbackCam);
+      replaceOutgoingVideoTrack(localVideoEnabled && localStream ? localStream.getVideoTracks()[0] || null : null);
       sendMediaState();
       renderOverlay();
       return;
@@ -469,19 +441,21 @@ export function createCallController({
       showToast('Демонстрация экрана не поддерживается браузером');
       return;
     }
+    const seq = joinSeq;
+    const callChatId = activeChatId;
     try {
-      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      const st = screenStream.getVideoTracks()[0];
-      if (!st) return;
+      const acquiredScreen = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      if (seq !== joinSeq || activeChatId !== callChatId) { stopMediaStreamTracks(acquiredScreen); return; }
+      const st = acquiredScreen.getVideoTracks()[0];
+      if (!st) { stopMediaStreamTracks(acquiredScreen); return; }
+      screenStream = acquiredScreen;
       localScreenEnabled = true;
-      st.onended = () => {
-        if (localScreenEnabled) void toggleScreenShare();
-      };
+      st.onended = () => { if (localScreenEnabled && screenStream === acquiredScreen) void toggleScreenShare(); };
       replaceOutgoingVideoTrack(st);
       sendMediaState();
       renderOverlay();
     } catch {
-      showToast('Демонстрация экрана отменена');
+      if (seq === joinSeq && activeChatId === callChatId) showToast('Демонстрация экрана отменена');
     }
   }
 

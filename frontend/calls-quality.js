@@ -168,16 +168,24 @@ export function createIceResilienceController({
     }
     attemptsMap.set(peerId, attempts);
     onReconnecting();
+    const isCurrent = () =>
+      peers.get(peerId) === pc &&
+      getActiveChatId() === activeChatId &&
+      pc.signalingState !== 'closed';
     try {
       if (isConfigExpired() && typeof pc.setConfiguration === 'function') {
         const refreshed = await ensureCallConfig({ force: true });
+        if (!isCurrent()) return;
         pc.setConfiguration({
           iceServers: refreshed.iceServers,
           iceTransportPolicy: refreshed.iceTransportPolicy,
         });
       }
+      if (!isCurrent()) return;
       const offer = await pc.createOffer({ iceRestart: true });
+      if (!isCurrent()) return;
       await pc.setLocalDescription(offer);
+      if (!isCurrent() || !realtime.isWsOpen()) return;
       realtime.sendWs({
         event: 'call_signal',
         chat_id: activeChatId,
@@ -294,7 +302,7 @@ export async function processCallSignalMessage({
   const fromId = Number(msg.from_user_id || 0);
   if (!fromId || fromId === myUserId) return;
   const pc = await createPeerConnection(fromId);
-  if (!pc) return;
+  if (!pc || pc.signalingState === 'closed') return;
   try {
     if (msg.signal_type === 'offer' && msg.payload) {
       if (pc.signalingState === 'have-local-offer') {
@@ -306,10 +314,15 @@ export async function processCallSignalMessage({
           return;
         }
       }
+      if (pc.signalingState === 'closed') return;
       await pc.setRemoteDescription(msg.payload);
+      if (pc.signalingState === 'closed') return;
       await flushPendingIce(fromId, pc);
+      if (pc.signalingState === 'closed') return;
       const answer = await pc.createAnswer();
+      if (pc.signalingState === 'closed') return;
       await pc.setLocalDescription(answer);
+      if (pc.signalingState === 'closed') return;
       realtime.sendWs({
         event: 'call_signal',
         chat_id: chatId,
@@ -319,6 +332,7 @@ export async function processCallSignalMessage({
       });
     } else if (msg.signal_type === 'answer' && msg.payload) {
       await pc.setRemoteDescription(msg.payload);
+      if (pc.signalingState === 'closed') return;
       await flushPendingIce(fromId, pc);
     } else if (msg.signal_type === 'candidate' && msg.payload) {
       if (pc.remoteDescription) await pc.addIceCandidate(msg.payload);

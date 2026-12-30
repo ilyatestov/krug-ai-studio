@@ -3708,6 +3708,727 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 23: calls.js joinSeq WebRTC lifecycle guards and composer.js cross-chat send/draft/offline/voiceUi guards', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const prevMR = Object.getOwnPropertyDescriptor(globalThis, 'MediaRecorder');
+    const prevRTC = Object.getOwnPropertyDescriptor(globalThis, 'RTCPeerConnection');
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const memStore = new Map<string, string>();
+    (globalThis as { document?: unknown }).document = {
+      ...doc,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    };
+    (globalThis as { window?: unknown }).window = { innerWidth: 1280, addEventListener: () => {}, removeEventListener: () => {} };
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+      removeItem: (k: string) => { memStore.delete(k); },
+    };
+    try {
+      // 1) calls.js: leaving while acquireLocalMedia is pending stops tracks & skips call_join
+      let stoppedTracks = 0;
+      let resolveMedia!: (v: unknown) => void;
+      const sentWs: Array<{ event: string; chat_id?: number }> = [];
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          mediaDevices: {
+            getUserMedia: () => new Promise((resolve) => { resolveMedia = resolve; }),
+          },
+        },
+      });
+      let rtcConstructed = 0;
+      Object.defineProperty(globalThis, 'RTCPeerConnection', {
+        configurable: true,
+        value: class FakeRTC {
+          constructor() { rtcConstructed += 1; }
+        },
+      });
+      let resolveCfg!: (v: unknown) => void;
+      const { createCallController } = await import('../frontend/calls.js');
+      const callState = {
+        currentUser: { id: 1 },
+        currentChatId: 10,
+        chats: [{ chat: { id: 10, title: 'Call Chat' } }],
+        activeCall: null as unknown,
+        incomingCall: null as unknown,
+      };
+      const calls = createCallController({
+        state: callState,
+        dom: { callOverlay: makeNode('div'), incomingCallBanner: makeNode('div'), callBtn: makeNode('button') },
+        api: () => new Promise((resolve) => { resolveCfg = resolve; }),
+        realtime: { isWsOpen: () => true, sendWs: (m: { event: string; chat_id?: number }) => { sentWs.push(m); return true; } },
+        showToast: () => {},
+      });
+      const joinP = calls.startOrJoinCall(10, 'audio');
+      calls.leaveCall({ notifyServer: true });
+      resolveMedia({
+        getTracks: () => [{ stop: () => { stoppedTracks += 1; } }],
+        getAudioTracks: () => [{ stop: () => { stoppedTracks += 1; } }],
+        getVideoTracks: () => [],
+      });
+      await joinP;
+      assert.equal(stoppedTracks > 0, true, 'tracks acquired after leaveCall must be stopped');
+      assert.equal(sentWs.some((m) => m.event === 'call_join'), false, 'abandoned startOrJoinCall must not send call_join');
+
+      // Leaving while /calls/config is pending in negotiateWithPeer must not construct RTCPeerConnection
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          mediaDevices: {
+            getUserMedia: () => Promise.resolve({ getTracks: () => [], getAudioTracks: () => [], getVideoTracks: () => [] }),
+          },
+        },
+      });
+      await calls.startOrJoinCall(10, 'audio');
+      calls.handleCallEvent({
+        event: 'call_state',
+        chat_id: 10,
+        active: true,
+        call_id: 99,
+        participants: [{ user_id: 1 }, { user_id: 2 }],
+      });
+      calls.leaveCall({ notifyServer: false });
+      resolveCfg({ ice_servers: [] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(rtcConstructed, 0, 'RTCPeerConnection must not be constructed after leaveCall during config fetch');
+
+      // 2) composer.js: cross-chat submit keeps draft in original chat & never appends into new chat
+      const { createComposerController } = await import('../frontend/composer.js');
+      const appended: unknown[] = [];
+      const enqueued: Array<{ chatId: number; payload: { body: string } }> = [];
+      const draftCalls: Array<{ chatId: number; text: string }> = [];
+      const pendingPost: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+      const compState = {
+        currentUser: { id: 1 },
+        currentChatId: 1,
+        currentChatInfo: { id: 1, my_role: 'member', members: [] },
+        replyToMsg: null,
+        mentionMatches: [],
+        mentionState: null,
+        mentionSelectedIdx: 0,
+        lastTypingSentAt: 0,
+        lastTypingActivity: '',
+        realtimeTransport: 'ws',
+      };
+      const compDom = {
+        msgInput: makeNode('textarea'),
+        composerForm: makeNode('form'),
+        replyBanner: makeNode('div'),
+        replyText: makeNode('span'),
+        cancelReplyBtn: makeNode('button'),
+        attachBtn: makeNode('button'),
+        fileInput: makeNode('input'),
+        uploadProgressWrap: makeNode('div'),
+        uploadProgressBar: makeNode('div'),
+        uploadProgressLabel: makeNode('span'),
+        uploadCancelBtn: makeNode('button'),
+        voiceBtn: makeNode('button'),
+        voiceRecordBar: makeNode('div'),
+        voiceRecordTimer: makeNode('span'),
+      };
+      const composer = createComposerController({
+        state: compState,
+        dom: compDom,
+        api: () => new Promise((resolve, reject) => { pendingPost.push({ resolve, reject }); }),
+        getToken: () => 'tok',
+        offline: { enqueue: (chatId: number, payload: { body: string }) => { enqueued.push({ chatId, payload }); } },
+        realtime: { sendWs: () => true },
+        canWriteInCurrentChat: () => true,
+        actions: {
+          appendMessage: (m: unknown) => { appended.push(m); },
+          loadChats: () => {},
+          renderChatList: () => {},
+          scheduleDraftSync: (chatId: number, text: string) => { draftCalls.push({ chatId, text }); },
+          clearDraftSync: () => {},
+        },
+        openModal: () => {},
+        closeModal: () => {},
+        showToast: () => {},
+      });
+      composer.bindEvents();
+
+      // Case A: success after switching to Chat 2 must NOT append to Chat 2
+      compDom.msgInput.value = 'to-chat-1';
+      compDom.composerForm.dispatch('submit', { preventDefault: () => {} });
+      compState.currentChatId = 2;
+      compDom.msgInput.value = 'draft-in-chat-2';
+      pendingPost[0].resolve({ id: 101, body: 'to-chat-1' });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(appended.length, 0, 'message resolved for Chat 1 must not append into Chat 2');
+
+      // Case B: HTTP error after switching to Chat 2 restores draft to Chat 1, leaves Chat 2 input intact
+      compState.currentChatId = 1;
+      compDom.msgInput.value = 'fail-chat-1';
+      compDom.composerForm.dispatch('submit', { preventDefault: () => {} });
+      compState.currentChatId = 2;
+      compDom.msgInput.value = 'keep-chat-2';
+      pendingPost[1].reject(Object.assign(new Error('HTTP 500'), { status: 500 }));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(compDom.msgInput.value, 'keep-chat-2', 'failed send for Chat 1 must not overwrite Chat 2 input');
+      assert.deepEqual(draftCalls.at(-1), { chatId: 1, text: 'fail-chat-1' }, 'failed send draft must save to original chatId');
+
+      // Case C: network error after switching to Chat 2 enqueues offline to Chat 1
+      compState.currentChatId = 1;
+      compDom.msgInput.value = 'offline-chat-1';
+      compDom.composerForm.dispatch('submit', { preventDefault: () => {} });
+      compState.currentChatId = 2;
+      pendingPost[2].reject(new Error('network down'));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(enqueued.length, 1);
+      assert.equal(enqueued[0].chatId, 1, 'offline retry must enqueue to original chatId');
+
+      // Case D: voiceBtn cancelled during getUserMedia must NOT flip UI to recording
+      let resolveVoiceMic!: (v: unknown) => void;
+      Object.defineProperty(globalThis, 'MediaRecorder', {
+        configurable: true,
+        value: class FakeMR { static isTypeSupported() { return false; } },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          mediaDevices: { getUserMedia: () => new Promise((resolve) => { resolveVoiceMic = resolve; }) },
+        },
+      });
+      const voiceCancelBtn = makeNode('button');
+      compDom.voiceBtn.classList.remove('recording');
+      const vComp = createComposerController({
+        state: { ...compState, currentChatId: 1 },
+        dom: { ...compDom, voiceCancelBtn },
+        api: async () => ({}),
+        getToken: () => 'tok',
+        offline: { enqueue: () => {} },
+        realtime: { sendWs: () => true },
+        canWriteInCurrentChat: () => true,
+        actions: { appendMessage: () => {}, loadChats: () => {}, renderChatList: () => {} },
+        openModal: () => {},
+        closeModal: () => {},
+        showToast: () => {},
+      });
+      vComp.bindEvents();
+      compDom.voiceBtn.click();
+      voiceCancelBtn.click();
+      resolveVoiceMic({ getTracks: () => [{ stop: () => {} }] });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(compDom.voiceBtn.classList.contains('recording'), false, 'cancelled voice start must not show recording UI');
+
+      for (const f of ['calls.js', 'composer.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+      if (prevMR) Object.defineProperty(globalThis, 'MediaRecorder', prevMR);
+      if (prevRTC) Object.defineProperty(globalThis, 'RTCPeerConnection', prevRTC);
+    }
+  });
+
+  it('Stage 24: realtime.js stale socket/SSE guards, offline.js account-switch flush safety, draft-sync.js userId guards, and typingBar null guard', async () => {
+    const prevWS = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+    const prevES = Object.getOwnPropertyDescriptor(globalThis, 'EventSource');
+    const prevLoc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    try {
+      // 1) realtime.js: stale WS / ES callbacks after disconnect or reconnect are ignored
+      const sockets: Array<{ onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number }) => void; close: () => void; readyState: number }> = [];
+      const sources: Array<{ onopen?: () => void; onmessage?: (e: { data: string }) => void; onerror?: () => void; close: () => void; readyState: number }> = [];
+      class FakeWS {
+        static OPEN = 1;
+        readyState = 0;
+        onopen?: () => void;
+        onmessage?: (e: { data: string }) => void;
+        onclose?: (e: { code: number }) => void;
+        close() { this.readyState = 3; }
+        constructor() { sockets.push(this); }
+      }
+      class FakeES {
+        static CLOSED = 2;
+        readyState = 0;
+        onopen?: () => void;
+        onmessage?: (e: { data: string }) => void;
+        onerror?: () => void;
+        close() { this.readyState = 2; }
+        constructor() { sources.push(this); }
+      }
+      Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FakeWS });
+      Object.defineProperty(globalThis, 'EventSource', { configurable: true, value: FakeES });
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: { protocol: 'http:', host: 'localhost:3000' } });
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+
+      const { createRealtimeClient } = await import('../frontend/realtime.js');
+      const modes: string[] = [];
+      const events: unknown[] = [];
+      let connectedCalls = 0;
+      const rt = createRealtimeClient({
+        getToken: () => '',
+        hasActiveSession: () => true,
+        onStatusChange: (m: string) => { modes.push(m); },
+        onEvent: (e: unknown) => { events.push(e); },
+        onConnected: () => { connectedCalls += 1; },
+        onReplayGap: () => {},
+      });
+      rt.connect();
+      const firstSocket = sockets[0];
+      rt.connect(); // supersedes firstSocket with sockets[1]
+      firstSocket.onopen?.();
+      firstSocket.onmessage?.({ data: JSON.stringify({ event: 'new_message', seq: 1 }) });
+      firstSocket.onclose?.({ code: 1006 });
+      assert.equal(connectedCalls, 0, 'stale WebSocket onopen must be ignored');
+      assert.equal(events.length, 0, 'stale WebSocket onmessage must be ignored');
+      assert.equal(modes.includes('ws'), false, 'stale WebSocket must not set mode to ws');
+
+      rt.connectSse();
+      const firstEs = sources[0];
+      rt.disconnect();
+      firstEs.onopen?.();
+      firstEs.onmessage?.({ data: JSON.stringify({ event: 'new_message', seq: 2 }) });
+      assert.equal(connectedCalls, 0, 'stale EventSource onopen must be ignored after disconnect');
+      assert.equal(events.length, 0, 'stale EventSource onmessage must be ignored after disconnect');
+      assert.equal(rt.getMode(), 'off');
+
+      // 2) offline.js: flush stops on account switch, doesn't reload chats/toast for new user, refresh clears on logout
+      const { createOfflineQueueController } = await import('../frontend/offline.js');
+      let curUser: { id: number } | null = { id: 1 };
+      let sendCalls = 0;
+      let loadChatsCalls = 0;
+      let toastCalls = 0;
+      let resolveSend!: () => void;
+      const removedByUser: Array<{ userId: number; ids: string[] }> = [];
+      const storeData = new Map<number, Array<{ id: string; chatId: number; payload: { body: string } }>>([
+        [1, [{ id: 'm1', chatId: 10, payload: { body: 'a' } }, { id: 'm2', chatId: 10, payload: { body: 'b' } }]],
+        [2, [{ id: 'u2m1', chatId: 20, payload: { body: 'other' } }]],
+      ]);
+      const offlineCtrl = createOfflineQueueController({
+        api: () => {
+          sendCalls += 1;
+          return new Promise<void>((resolve) => { resolveSend = resolve; });
+        },
+        queueStore: {
+          read: (uid: number) => [...(storeData.get(uid) || [])],
+          enqueue: () => [],
+          remove: (uid: number, ids: string[]) => {
+            removedByUser.push({ userId: uid, ids });
+            const next = (storeData.get(uid) || []).filter((x) => !ids.includes(x.id));
+            storeData.set(uid, next);
+            return next;
+          },
+        },
+        getCurrentUser: () => curUser,
+        getCurrentChatId: () => 20,
+        loadMessages: async () => {},
+        loadChats: async () => { loadChatsCalls += 1; },
+        showToast: () => { toastCalls += 1; },
+        banner: null,
+        navigatorRef: { onLine: true } as Navigator,
+        windowRef: null,
+      });
+      const flushP = offlineCtrl.flush();
+      curUser = { id: 2 };
+      resolveSend();
+      await flushP;
+      assert.equal(sendCalls, 1, 'offline flush must stop after account switch instead of sending remaining user 1 messages');
+      assert.equal(loadChatsCalls, 0, 'offline flush must not reload chats for switched user');
+      assert.equal(toastCalls, 0, 'offline flush must not toast switched user');
+      assert.deepEqual(removedByUser, [{ userId: 1, ids: ['m1'] }]);
+      curUser = null;
+      assert.equal(offlineCtrl.refresh(), 0, 'refresh on logout must clear in-memory queue');
+
+      // 3) draft-sync.js: hydrateDrafts & debounced sync drop work after account switch
+      const { createDraftSyncController } = await import('../frontend/draft-sync.js');
+      const mem = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: (k: string, v: string) => { mem.set(k, v); },
+        removeItem: (k: string) => { mem.delete(k); },
+      };
+      let draftApiCalls = 0;
+      let resolveDrafts!: (v: unknown) => void;
+      const dState = { currentUser: { id: 1 } as { id: number } | null, currentChatId: 5 };
+      const msgInput = { value: 'keep-u2' };
+      const draftCtrl = createDraftSyncController({
+        state: dState,
+        dom: { msgInput },
+        api: (url: string) => {
+          draftApiCalls += 1;
+          if (url === '/chats/drafts') return new Promise((resolve) => { resolveDrafts = resolve; });
+          return Promise.resolve({});
+        },
+        actions: { autoResizeComposer: () => {}, renderChatList: () => {} },
+        storage,
+        debounceMs: 20,
+      });
+      const hydP = draftCtrl.hydrateDrafts();
+      draftCtrl.scheduleSync(5, 'u1-draft');
+      dState.currentUser = { id: 2 };
+      resolveDrafts({ drafts: [{ chat_id: 5, text: 'stale-u1', updated_at: new Date().toISOString() }] });
+      await hydP;
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(msgInput.value, 'keep-u2', 'stale hydrateDrafts must not overwrite switched user composer');
+      assert.equal(draftApiCalls, 1, 'debounced scheduleSync must not send PUT after account switch');
+
+      // 4) realtime-events.js: missing dom.typingBar does not throw
+      const { createRealtimeEventHandler } = await import('../frontend/realtime-events.js');
+      const rtHandler = createRealtimeEventHandler({
+        state: { currentChatId: 1, currentUser: { id: 1 }, typingTimer: null },
+        dom: { typingBar: null },
+        fetchAvatarUrl: async () => null,
+        actions: {},
+        showToast: () => {},
+      });
+      assert.doesNotThrow(() => {
+        rtHandler.handleRealtimeEvent({ event: 'typing', chat_id: 1, user_id: 2, username: 'bob' });
+      });
+
+      for (const f of ['realtime.js', 'realtime-events.js', 'offline.js', 'draft-sync.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      if (prevWS) Object.defineProperty(globalThis, 'WebSocket', prevWS);
+      if (prevES) Object.defineProperty(globalThis, 'EventSource', prevES);
+      if (prevLoc) Object.defineProperty(globalThis, 'location', prevLoc);
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+  });
+
+  it('Stage 25: auth-ui sessionSeq & E2EE key wipe on clearSession, ui.js closed preview & detached confirm guards, pwa.js prompt cleanup', async () => {
+    const { doc, makeNode } = createFakeDom();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const memStore = new Map<string, string>();
+    (globalThis as { document?: unknown }).document = {
+      ...doc,
+      title: 'Круг',
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    };
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, String(v)); },
+      removeItem: (k: string) => { memStore.delete(k); },
+    };
+    try {
+      // 1) auth-ui.js: clearSession wipes ephemeral E2EE device keys and cancels pending initSession
+      const { setActiveDeviceKeys, getActiveDeviceKeys } = await import('../frontend/e2ee.js');
+      const { createAuthController } = await import('../frontend/auth-ui.js');
+      setActiveDeviceKeys(1, { key: 'secret-ephemeral' });
+      assert.ok(getActiveDeviceKeys(1));
+
+      let resolveSess!: (v: unknown) => void;
+      const authState = {
+        currentUser: null as { id: number; role: string } | null,
+        currentChatId: null,
+        currentChatInfo: null,
+        chats: [],
+        workspaces: [],
+        activeWorkspaceId: null,
+        selectedMsgIds: new Set<number>(),
+        pendingInviteToken: null,
+      };
+      const authDom = {
+        $: () => null,
+        wsStatusEl: makeNode('div'),
+        pinnedBanner: makeNode('div'),
+        uploadProgressWrap: makeNode('div'),
+        chatHeaderAvatar: makeNode('div'),
+        chatHeaderTitle: makeNode('div'),
+        chatHeaderMeta: makeNode('div'),
+        appEl: makeNode('div'),
+        mainEl: makeNode('main'),
+        mobileBackBtn: makeNode('button'),
+        authSection: makeNode('section'),
+        logoutBtn: makeNode('button'),
+        adminBtn: makeNode('button'),
+        chatlistEl: makeNode('div'),
+        messagesEl: makeNode('div'),
+        themeBtn: makeNode('button'),
+      };
+      const authCtrl = createAuthController({
+        state: authState,
+        dom: authDom,
+        api: () => new Promise((resolve) => { resolveSess = resolve; }),
+        offline: { refresh: () => {}, hasQueuedMessages: () => false, flush: async () => {} },
+        realtime: { disconnect: () => {}, connect: () => {}, getMode: () => 'off', reconnectNow: () => {} },
+        media: { clearThumbCache: () => {} },
+        actions: {
+          syncSelectionUi: () => {},
+          closeEmojiPicker: () => {},
+          syncSidebarTabs: () => {},
+          updateComposerWriteAccess: () => {},
+          updateScrollBottomButton: () => {},
+          loadChats: async () => {},
+          loadNotifications: async () => {},
+          renderEmptyState: () => {},
+        },
+        closeModal: () => {},
+        showToast: () => {},
+        onSyncTheme: () => {},
+        onSyncToken: () => {},
+      });
+      const sessP = authCtrl.initSession();
+      authCtrl.clearSession();
+      assert.equal(getActiveDeviceKeys(1), null, 'clearSession must wipe ephemeral E2EE device keys');
+      resolveSess({ authenticated: true, user: { id: 1, role: 'member' } });
+      await sessP;
+      assert.equal(authState.currentUser, null, 'stale initSession must not restore user after clearSession');
+
+      // 2) ui.js: openMediaPreviewModal ignores blob.text() after onCleanup & wireInlineConfirm ignores detached reset
+      const { openMediaPreviewModal, wireInlineConfirm } = await import('../frontend/ui.js');
+      let resolveText!: (t: string) => void;
+      let previewCleanup: (() => void) | null = null;
+      const previewBody = makeNode('div');
+      openMediaPreviewModal({
+        file: { filename: 'note.txt' },
+        blob: { text: () => new Promise<string>((resolve) => { resolveText = resolve; }) } as unknown as Blob,
+        blobUrl: 'blob:test',
+        previewKind: 'text',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(previewBody, (fn) => { previewCleanup = fn; }),
+        onDownload: () => {},
+      });
+      const preEl = previewBody.querySelector('pre')!;
+      assert.equal(preEl.textContent, 'Загрузка текста…');
+      previewCleanup!();
+      resolveText('LATE_TEXT');
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(preEl.textContent, 'Загрузка текста…', 'closed text preview modal must not update <pre>');
+
+      const detBtn = makeNode('button') as FakeNode & { isConnected?: boolean };
+      const { reset } = wireInlineConfirm(detBtn as unknown as HTMLButtonElement, 'Удалить', 'Точно?', async () => true);
+      detBtn.textContent = 'Точно?';
+      detBtn.isConnected = false;
+      reset();
+      assert.equal(detBtn.textContent, 'Точно?', 'wireInlineConfirm reset must skip detached button');
+
+      // 3) pwa.js: throwing deferredInstallPrompt.prompt() still clears prompt and hides button
+      const winListeners = new Map<string, (e?: unknown) => void>();
+      (globalThis as { window?: unknown }).window = {
+        addEventListener: (ev: string, fn: (e?: unknown) => void) => { winListeners.set(ev, fn); },
+        matchMedia: () => ({ matches: false }),
+        navigator: { standalone: false },
+      };
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { userAgent: 'Mozilla/5.0 Linux' },
+      });
+      const { initPwaInstall } = await import('../frontend/pwa.js');
+      const installBtn = makeNode('button');
+      initPwaInstall({
+        installButton: installBtn,
+        updateBanner: null,
+        updateButton: null,
+        dismissButton: null,
+        openModal: () => {},
+        showToast: () => {},
+      });
+      winListeners.get('beforeinstallprompt')?.({
+        preventDefault: () => {},
+        prompt: () => { throw new Error('prompt failed'); },
+        userChoice: Promise.resolve({ outcome: 'dismissed' }),
+      });
+      assert.equal(installBtn.classList.contains('hidden'), false);
+      installBtn.click();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(installBtn.classList.contains('hidden'), true, 'throwing prompt() must still clear deferredInstallPrompt and hide button');
+
+      for (const f of ['auth-ui.js', 'pwa.js', 'ui.js', 'e2ee.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+  });
+
+  it('Stage 26: media cacheGen & detached img, ICE restart & closed-peer signal guards, and loadWorkspaces race guard', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevCreateUrl = URL.createObjectURL;
+    const prevRevokeUrl = URL.revokeObjectURL;
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevWin = (globalThis as { window?: unknown }).window;
+
+    let createUrlCalls = 0;
+    const createdUrls: string[] = [];
+    URL.createObjectURL = () => {
+      createUrlCalls += 1;
+      const u = `blob:mock-${createUrlCalls}`;
+      createdUrls.push(u);
+      return u;
+    };
+    URL.revokeObjectURL = () => {};
+
+    const makeEl = (tag: string) => {
+      const kids: Array<{ className: string; textContent: string }> = [];
+      return {
+        tagName: tag.toUpperCase(),
+        src: '',
+        isConnected: true,
+        style: { display: '' },
+        parentElement: {
+          querySelector: (sel: string) => (sel === '.msg-thumb-fallback' ? kids.find((k) => k.className.includes('msg-thumb-fallback')) || null : null),
+          appendChild: (el: { className: string; textContent: string }) => { kids.push(el); },
+        },
+        _kids: kids,
+      };
+    };
+
+    try {
+      (globalThis as { document?: unknown }).document = {
+        createElement: (tag: string) => ({ tagName: tag.toUpperCase(), className: '', textContent: '' }),
+        getElementById: () => null,
+      };
+
+      const { createMediaTransport } = await import('../frontend/state.js');
+      const mediaState = {
+        thumbUrlCache: new Map<number, string>(),
+        avatarBlobCache: new Map<string, string>(),
+        avatarPending: new Map<string, Promise<string | null>>(),
+      };
+      const pendingFetches: Array<{ url: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+      globalThis.fetch = ((url: string) => new Promise((resolve, reject) => {
+        pendingFetches.push({ url, resolve, reject });
+      })) as unknown as typeof fetch;
+
+      const media = createMediaTransport({
+        state: mediaState,
+        getAuthHeaders: () => ({}),
+        getFilePreviewKind: () => 'image',
+        openModal: () => {},
+        triggerFileSave: () => {},
+        showToast: () => {},
+      });
+
+      // 1) clearThumbCache() invalidates in-flight avatar fetch
+      const avatarP = media.fetchAvatarUrl('/avatars/1');
+      assert.equal(pendingFetches.length, 1);
+      media.clearThumbCache();
+      pendingFetches[0].resolve({ ok: true, blob: async () => new Blob(['a']) });
+      const avatarRes = await avatarP;
+      assert.equal(avatarRes, null, 'stale avatar fetch after clearThumbCache must resolve null');
+      assert.equal(mediaState.avatarBlobCache.size, 0, 'stale avatar must not populate cache');
+      assert.equal(createUrlCalls, 0, 'stale avatar must not allocate object URL');
+
+      // 2) clearThumbCache() invalidates in-flight inline image thumbnail fetch
+      const liveImg = makeEl('img');
+      media.loadInlineImageThumbnail({ id: 7 }, liveImg as unknown as HTMLImageElement);
+      assert.equal(pendingFetches.length, 2);
+      media.clearThumbCache();
+      pendingFetches[1].resolve({ ok: true, blob: async () => new Blob(['b']) });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(mediaState.thumbUrlCache.size, 0, 'stale thumbnail must not populate cache');
+      assert.equal(liveImg.src, '', 'stale thumbnail must not mutate img.src');
+      assert.equal(createUrlCalls, 0, 'stale thumbnail must not allocate object URL');
+
+      // 3) detached imgEl skips fallback DOM mutation on error
+      const detachedImg = makeEl('img');
+      detachedImg.isConnected = false;
+      media.loadInlineImageThumbnail({ id: 8 }, detachedImg as unknown as HTMLImageElement);
+      assert.equal(pendingFetches.length, 3);
+      pendingFetches[2].reject(new Error('network error'));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(detachedImg.style.display, '', 'detached img style must not be mutated');
+      assert.equal(detachedImg._kids.length, 0, 'detached img parent must not receive fallback');
+
+      // 4) calls-quality.js: restartPeer aborts after ensureCallConfig when peer is gone or chat changed
+      const { createIceResilienceController, processCallSignalMessage } = await import('../frontend/calls-quality.js');
+      let resolveCfg!: (v: unknown) => void;
+      let cfgStarted!: () => void;
+      const cfgStartedP = new Promise<void>((r) => { cfgStarted = r; });
+      let setCfgCalls = 0;
+      let offerCalls = 0;
+      const sentWs: unknown[] = [];
+      let activeChatId: number | null = 10;
+      const pc = {
+        signalingState: 'stable',
+        setConfiguration: () => { setCfgCalls += 1; },
+        createOffer: async () => { offerCalls += 1; return { type: 'offer', sdp: 'v=0' }; },
+        setLocalDescription: async () => {},
+      };
+      const peers = new Map<number, typeof pc>([[2, pc]]);
+      const iceCtrl = createIceResilienceController({
+        peers: peers as unknown as Map<number, RTCPeerConnection>,
+        getActiveChatId: () => activeChatId,
+        realtime: { isWsOpen: () => true, sendWs: (m: unknown) => { sentWs.push(m); } },
+        isConfigExpired: () => true,
+        ensureCallConfig: () => {
+          cfgStarted();
+          return new Promise((resolve) => { resolveCfg = resolve; });
+        },
+        onExhausted: () => {},
+        onReconnecting: () => {},
+      });
+      iceCtrl.scheduleRestart(2, true);
+      await cfgStartedP;
+      activeChatId = 99;
+      peers.delete(2);
+      resolveCfg({ iceServers: [], iceTransportPolicy: 'all' });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(setCfgCalls, 0, 'stale restartPeer must not call setConfiguration');
+      assert.equal(offerCalls, 0, 'stale restartPeer must not call createOffer');
+      assert.equal(sentWs.length, 0, 'stale restartPeer must not send offer over WS');
+
+      // 5) calls-quality.js: processCallSignalMessage aborts if peer closes during setRemoteDescription
+      let answerCalls = 0;
+      const closingPc = {
+        signalingState: 'stable',
+        setRemoteDescription: async () => { closingPc.signalingState = 'closed'; },
+        createAnswer: async () => { answerCalls += 1; return { type: 'answer', sdp: 'v=0' }; },
+        setLocalDescription: async () => {},
+      };
+      await processCallSignalMessage({
+        msg: { from_user_id: 3, signal_type: 'offer', payload: { type: 'offer', sdp: 'v=0' } },
+        chatId: 10,
+        myUserId: 1,
+        pendingIce: new Map(),
+        createPeerConnection: async () => closingPc as unknown as RTCPeerConnection,
+        flushPendingIce: async () => {},
+        realtime: { sendWs: (m: unknown) => { sentWs.push(m); } },
+      });
+      assert.equal(answerCalls, 0, 'closed peer must not create answer');
+      assert.equal(sentWs.length, 0, 'closed peer must not send answer over WS');
+
+      // 6) app.js source guard + file line-count invariants
+      const appSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'app.js'), 'utf8');
+      assert.match(appSrc, /let wsLoadSeq = 0;/);
+      assert.match(appSrc, /seq !== wsLoadSeq \|\| !state\.currentUser \|\| state\.currentUser\.id !== userId/);
+      for (const f of ['state.js', 'calls-quality.js', 'bots.js', 'app.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      URL.createObjectURL = prevCreateUrl;
+      URL.revokeObjectURL = prevRevokeUrl;
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
+  });
+
 });
 
 

@@ -176,24 +176,20 @@ export function createComposerController({
     }
   }
 
-  async function sendPayload(payload) {
-    const msg = await api(`/chats/${state.currentChatId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    actions.appendMessage(msg);
+  async function sendPayload(payload, targetChatId = state.currentChatId) {
+    const msg = await api(`/chats/${targetChatId}/messages`, { method: 'POST', body: JSON.stringify(payload) });
+    if (state.currentChatId === targetChatId) actions.appendMessage(msg);
     actions.loadChats();
   }
 
   let activeUploadAbort = null;
   let uploadHideTimer = null;
+  let mentionBlurTimer = null;
 
   async function uploadAndSendFile(file, opts = {}) {
-    if (!file || !state.currentChatId) return;
-    if (!canWriteInCurrentChat()) {
-      showToast('В канале могут публиковать только администраторы');
-      return;
-    }
+    const chatId = state.currentChatId;
+    if (!file || !chatId) return;
+    if (!canWriteInCurrentChat()) { showToast('В канале могут публиковать только администраторы'); return; }
     if (uploadHideTimer) { clearTimeout(uploadHideTimer); uploadHideTimer = null; }
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     activeUploadAbort = controller;
@@ -205,15 +201,8 @@ export function createComposerController({
     if (dom.uploadCancelBtn) dom.uploadCancelBtn.disabled = false;
     try {
       const uploaded = await uploadFileWithProgress(
-        `/files/upload?chat_id=${state.currentChatId}`,
-        fd,
-        getToken(),
-        (pct) => {
-          if (activeUploadAbort === controller) {
-            dom.uploadProgressBar.style.width = `${pct}%`;
-            dom.uploadProgressLabel.textContent = `${file.name}: ${pct}%`;
-          }
-        },
+        `/files/upload?chat_id=${chatId}`, fd, getToken(),
+        (pct) => { if (activeUploadAbort === controller) { dom.uploadProgressBar.style.width = `${pct}%`; dom.uploadProgressLabel.textContent = `${file.name}: ${pct}%`; } },
         controller ? { signal: controller.signal } : {}
       );
       if (controller && controller.signal.aborted) return;
@@ -222,10 +211,9 @@ export function createComposerController({
       const caption = opts.caption ? String(opts.caption).trim() : '';
       await sendPayload({
         body: isVoice ? '🎤 Голосовое сообщение' : caption || `Файл: ${uploaded.filename}`,
-        msg_type: msgType,
-        file_id: uploaded.id,
+        msg_type: msgType, file_id: uploaded.id,
         voice_duration_sec: isVoice ? opts.voiceDurationSec : undefined,
-      });
+      }, chatId);
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -234,10 +222,7 @@ export function createComposerController({
         if (dom.uploadCancelBtn) dom.uploadCancelBtn.disabled = true;
         uploadHideTimer = setTimeout(() => {
           uploadHideTimer = null;
-          if (!activeUploadAbort) {
-            dom.uploadProgressWrap.style.display = 'none';
-            dom.uploadProgressBar.style.width = '0%';
-          }
+          if (!activeUploadAbort) { dom.uploadProgressWrap.style.display = 'none'; dom.uploadProgressBar.style.width = '0%'; }
         }, 350);
       }
     }
@@ -326,8 +311,10 @@ export function createComposerController({
     });
 
     dom.msgInput.addEventListener('click', () => updateMentionPopup());
+    dom.msgInput.addEventListener('focus', () => { if (mentionBlurTimer) { clearTimeout(mentionBlurTimer); mentionBlurTimer = null; } });
     dom.msgInput.addEventListener('blur', () => {
-      setTimeout(() => hideMentionPopup(), 120);
+      if (mentionBlurTimer) clearTimeout(mentionBlurTimer);
+      mentionBlurTimer = setTimeout(() => { mentionBlurTimer = null; hideMentionPopup(); }, 120);
     });
 
     dom.msgInput.addEventListener('keydown', (e) => {
@@ -437,42 +424,43 @@ export function createComposerController({
     dom.composerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       hideMentionPopup();
+      const chatId = state.currentChatId;
       const body = dom.msgInput.value.trim();
-      if (!body || !state.currentChatId) return;
+      if (!body || !chatId) return;
       const payload = { body, reply_to: state.replyToMsg ? state.replyToMsg.id : undefined };
       dom.msgInput.value = '';
       autoResizeComposer();
-      if (state.currentUser) {
-        clearSyncedDraft();
-        actions.renderChatList();
-      }
+      if (state.currentUser) { clearSyncedDraft(); actions.renderChatList(); }
       state.replyToMsg = null;
       dom.replyBanner.style.display = 'none';
 
       if (!navigator.onLine) {
-        offline.enqueue(state.currentChatId, payload);
+        offline.enqueue(chatId, payload);
         showToast('Сохранено в очередь до появления сети');
         return;
       }
 
       if (body.startsWith('/') && navigator.onLine) {
-        const handled = await tryExecuteSlashCommand({ text: body, chatId: state.currentChatId, api, onMessage: (m) => actions.appendMessage(m), showToast });
+        const handled = await tryExecuteSlashCommand({ text: body, chatId, api, onMessage: (m) => { if (state.currentChatId === chatId) actions.appendMessage(m); }, showToast });
         if (handled) return;
       }
 
       try {
-        await sendPayload(payload);
+        await sendPayload(payload, chatId);
       } catch (err) {
         if (err && typeof err.status === 'number') {
-          dom.msgInput.value = body;
-          autoResizeComposer();
+          if (state.currentChatId === chatId) {
+            dom.msgInput.value = body;
+            autoResizeComposer();
+          }
           if (state.currentUser) {
-            persistDraft(body);
+            if (actions.scheduleDraftSync) actions.scheduleDraftSync(chatId, body);
+            else writeChatDraft(localStorage, state.currentUser.id, chatId, body);
             actions.renderChatList();
           }
           showToast(err.message);
         } else if (state.currentUser) {
-          offline.enqueue(state.currentChatId, payload);
+          offline.enqueue(chatId, payload);
           showToast('Сеть недоступна — сообщение сохранено в очередь');
         } else {
           showToast(err.message);
@@ -544,9 +532,12 @@ export function createComposerController({
         if (!isVoiceRecordingSupported()) { showToast('Браузер не поддерживает запись голосовых сообщений'); return; }
         try {
           await voiceRecorder.start();
-          setVoiceUi(true);
-          sendTypingSignal('recording_voice');
+          if (voiceRecorder.isRecording()) {
+            setVoiceUi(true);
+            sendTypingSignal('recording_voice');
+          }
         } catch (err) {
+          setVoiceUi(false);
           showToast(err?.message || 'Не удалось начать запись голосового сообщения');
         }
       });

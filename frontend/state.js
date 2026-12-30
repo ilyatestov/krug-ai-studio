@@ -221,7 +221,10 @@ export function createMediaTransport({
   triggerFileSave,
   showToast,
 }) {
+  let cacheGen = 0;
+
   function clearThumbCache() {
+    cacheGen += 1;
     state.thumbUrlCache.clear();
     state.avatarBlobCache.clear();
     state.avatarPending.clear();
@@ -234,6 +237,7 @@ export function createMediaTransport({
     if (cached) return Promise.resolve(cached);
     const inflight = state.avatarPending.get(clean);
     if (inflight) return inflight;
+    const gen = cacheGen;
     const url = clean.includes('?') ? clean : `${clean}?preview=1`;
     const req = fetch(url, {
       headers: getAuthHeaders(),
@@ -244,13 +248,14 @@ export function createMediaTransport({
         return res.blob();
       })
       .then((blob) => {
+        if (gen !== cacheGen) return null;
         const objUrl = URL.createObjectURL(blob);
         state.avatarBlobCache.set(clean, objUrl);
         state.avatarPending.delete(clean);
         return objUrl;
       })
       .catch(() => {
-        state.avatarPending.delete(clean);
+        if (gen === cacheGen) state.avatarPending.delete(clean);
         return null;
       });
     state.avatarPending.set(clean, req);
@@ -292,16 +297,19 @@ export function createMediaTransport({
   function loadInlineImageThumbnail(file, imgEl) {
     const cached = state.thumbUrlCache.get(file.id);
     if (cached) {
-      imgEl.src = cached;
+      if (imgEl.isConnected !== false) imgEl.src = cached;
       return;
     }
+    const gen = cacheGen;
     fetchFileBlob(file, true)
       .then((blob) => {
+        if (gen !== cacheGen) return;
         const url = URL.createObjectURL(blob);
         state.thumbUrlCache.set(file.id, url);
-        imgEl.src = url;
+        if (imgEl.isConnected !== false) imgEl.src = url;
       })
       .catch(() => {
+        if (gen !== cacheGen || imgEl.isConnected === false) return;
         imgEl.style.display = 'none';
         const wrap = imgEl.parentElement;
         if (wrap && !wrap.querySelector('.msg-thumb-fallback')) {

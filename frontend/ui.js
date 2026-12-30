@@ -308,7 +308,9 @@ export function uploadFileWithProgress(url, formData, token, onProgress, options
 
 export function openMediaPreviewModal({ file, blob, blobUrl, previewKind, openModal, onDownload }) {
   openModal(file.filename, (body, onCleanup) => {
+    let closed = false;
     onCleanup(() => {
+      closed = true;
       try {
         URL.revokeObjectURL(blobUrl);
       } catch {}
@@ -349,9 +351,11 @@ export function openMediaPreviewModal({ file, blob, blobUrl, previewKind, openMo
       blob
         .text()
         .then((txt) => {
+          if (closed) return;
           pre.textContent = txt.slice(0, 64 * 1024);
         })
         .catch(() => {
+          if (closed) return;
           pre.textContent = 'Не удалось прочитать текстовый файл';
         });
       wrap.appendChild(pre);
@@ -378,6 +382,7 @@ export function wireInlineConfirm(btn, idleText, confirmText, onConfirm, options
       clearTimeout(timer);
       timer = null;
     }
+    if (btn.isConnected === false) return;
     if (onReset) onReset(btn);
     else if (idleText !== null && idleText !== undefined) btn.textContent = idleText;
     delete btn.dataset.confirming;

@@ -65,12 +65,14 @@ export function initPwaInstall({
   if (installButton) {
     installButton.addEventListener('click', async () => {
       if (deferredInstallPrompt) {
-        deferredInstallPrompt.prompt();
+        const promptEvent = deferredInstallPrompt;
         try {
-          await deferredInstallPrompt.userChoice;
-        } catch {}
-        deferredInstallPrompt = null;
-        updatePwaInstallButton();
+          promptEvent.prompt();
+          await promptEvent.userChoice;
+        } catch {} finally {
+          deferredInstallPrompt = null;
+          updatePwaInstallButton();
+        }
         return;
       }
 

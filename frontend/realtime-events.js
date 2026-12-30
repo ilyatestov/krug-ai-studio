@@ -221,14 +221,14 @@ export function createRealtimeEventHandler({
         actions.clearSession();
         showToast(msg.reason === 'user_blocked' ? 'Учетная запись заблокирована' : 'Сессия завершена');
       }
-    } else if (msg.event === 'typing' && msg.chat_id === state.currentChatId) {
+    } else if (msg.event === 'typing' && msg.chat_id === state.currentChatId && dom.typingBar) {
       if (!state.currentUser || Number(msg.user_id) !== Number(state.currentUser.id)) {
         const who = msg.username || 'Собеседник';
         dom.typingBar.textContent =
           msg.activity === 'recording_voice' ? `${who} записывает голосовое…` : `${who} печатает…`;
         clearTimeout(state.typingTimer);
         state.typingTimer = setTimeout(() => {
-          dom.typingBar.textContent = '';
+          if (dom.typingBar) dom.typingBar.textContent = '';
         }, 2200);
       }
     }

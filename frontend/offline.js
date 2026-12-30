@@ -39,7 +39,7 @@ export function createOfflineQueueController({
 
   function refresh() {
     const user = getCurrentUser();
-    if (user) queue = queueStore.read(user.id);
+    queue = user ? queueStore.read(user.id) : [];
     updateBanner();
     return queue.length;
   }
@@ -74,6 +74,8 @@ export function createOfflineQueueController({
       let droppedCount = 0;
 
       for (const item of snapshot) {
+        const activeUser = getCurrentUser();
+        if (!activeUser || activeUser.id !== userId) break;
         try {
           await api(`/chats/${item.chatId}/messages`, {
             method: 'POST',
@@ -98,26 +100,31 @@ export function createOfflineQueueController({
         }
       }
 
+      const sameSession = getCurrentUser()?.id === userId;
+      let remaining = queue;
       if (sentIds.length > 0) {
-        queue = queueStore.remove(userId, sentIds);
-        if (deliveredCount > 0) {
-          const chatId = getCurrentChatId();
-          if (chatId) void loadMessages(chatId);
-          void loadChats();
-        }
-        if (droppedCount > 0) {
-          showToast(
-            deliveredCount > 0
-              ? `Отправлено: ${deliveredCount}, отклонено сервером: ${droppedCount}`
-              : `Не удалось отправить отложенные сообщения (${droppedCount}) — отклонено сервером`
-          );
-        } else if (queue.length === 0 && deliveredCount > 0) {
-          showToast('Отложенные сообщения отправлены');
+        remaining = queueStore.remove(userId, sentIds);
+        if (sameSession) {
+          queue = remaining;
+          if (deliveredCount > 0) {
+            const chatId = getCurrentChatId();
+            if (chatId) void loadMessages(chatId);
+            void loadChats();
+          }
+          if (droppedCount > 0) {
+            showToast(
+              deliveredCount > 0
+                ? `Отправлено: ${deliveredCount}, отклонено сервером: ${droppedCount}`
+                : `Не удалось отправить отложенные сообщения (${droppedCount}) — отклонено сервером`
+            );
+          } else if (queue.length === 0 && deliveredCount > 0) {
+            showToast('Отложенные сообщения отправлены');
+          }
         }
       }
 
       updateBanner();
-      return { sent: deliveredCount, dropped: droppedCount, remaining: queue.length };
+      return { sent: deliveredCount, dropped: droppedCount, remaining: remaining.length };
     })().finally(() => {
       flushPromise = null;
     });

@@ -196,10 +196,12 @@ export function createRealtimeClient({
     const es = new EventSource(`/events${qs}`, { withCredentials: true });
     eventSource = es;
     es.onopen = () => {
+      if (eventSource !== es) return;
       setMode('sse');
       if (typeof onConnected === 'function') onConnected('sse');
     };
     es.onmessage = (evt) => {
+      if (eventSource !== es) return;
       try {
         const data = JSON.parse(evt.data);
         handleIncomingPayload(data, 'sse');
@@ -260,6 +262,7 @@ export function createRealtimeClient({
     const socket = new WebSocket(`${proto}//${location.host}/ws${qs}`);
     ws = socket;
     socket.onopen = () => {
+      if (ws !== socket) return;
       openedThisAttempt = true;
       wsReconnectAttempt = 0;
       wsHandshakeFailedCount = 0;
@@ -268,13 +271,15 @@ export function createRealtimeClient({
       if (typeof onConnected === 'function') onConnected('ws');
     };
     socket.onmessage = (evt) => {
+      if (ws !== socket) return;
       try {
         const parsed = JSON.parse(evt.data);
         handleIncomingPayload(parsed, 'ws');
       } catch {}
     };
     socket.onclose = (evt) => {
-      if (ws === socket) ws = null;
+      if (ws !== socket) return;
+      ws = null;
       if (evt && evt.code === 4401) {
         disconnect();
         if (hasActiveSession() && typeof onEvent === 'function') {

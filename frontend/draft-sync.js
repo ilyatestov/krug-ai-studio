@@ -47,9 +47,10 @@ export function createDraftSyncController({
       mirrorToAndroidBackground(cid, text, stamp);
       return;
     }
+    const userId = state.currentUser.id;
     const timer = setTimeout(() => {
       timers.delete(cid);
-      if (!state.currentUser) return;
+      if (!state.currentUser || state.currentUser.id !== userId) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         mirrorToAndroidBackground(cid, text, stamp);
         return;
@@ -113,8 +114,10 @@ export function createDraftSyncController({
 
   async function hydrateDrafts() {
     if (!state.currentUser) return;
+    const userId = state.currentUser.id;
     try {
       const res = await api('/chats/drafts');
+      if (!state.currentUser || state.currentUser.id !== userId) return;
       const drafts = Array.isArray(res?.drafts) ? res.drafts : [];
       let changed = false;
       for (const d of drafts) {

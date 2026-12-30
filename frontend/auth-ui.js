@@ -1,4 +1,5 @@
 import { clearToken, getToken, setToken } from './api.js';
+import { clearActiveDeviceKeys } from './e2ee.js';
 import {
   getCompactModePreference,
   getSidebarCollapsedPreference,
@@ -30,6 +31,7 @@ export function createAuthController({
   onSyncToken,
 }) {
   let firebaseClientAuthPromise = null;
+  let sessionSeq = 0;
 
   function updateThemeIcon() {
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -57,6 +59,8 @@ export function createAuthController({
   }
 
   function clearSession() {
+    sessionSeq += 1;
+    clearActiveDeviceKeys();
     clearToken();
     onSyncToken('');
     state.currentUser = null;
@@ -146,8 +150,10 @@ export function createAuthController({
   }
 
   async function initSession() {
+    const seq = ++sessionSeq;
     try {
       const sess = await api('/auth/session');
+      if (seq !== sessionSeq) return;
       if (!sess || !sess.authenticated || !sess.user) {
         clearSession();
         if (state.pendingInviteToken && dom.authErr) {
@@ -173,6 +179,7 @@ export function createAuthController({
         typeof actions.syncActiveCalls === 'function' ? actions.syncActiveCalls() : Promise.resolve(),
         typeof actions.hydrateDrafts === 'function' ? actions.hydrateDrafts() : Promise.resolve(),
       ]);
+      if (seq !== sessionSeq) return;
       if (!state.currentChatId && state.chats.length === 0) {
         actions.renderEmptyState('no-chat');
       }
@@ -183,6 +190,7 @@ export function createAuthController({
         void actions.handlePendingInvite();
       }
     } catch {
+      if (seq !== sessionSeq) return;
       clearSession();
       if (state.pendingInviteToken && dom.authErr) {
         dom.authErr.style.color = 'var(--accent)';
@@ -398,6 +406,7 @@ export function createAuthController({
     }
     dom.logoutBtn.addEventListener('click', async () => {
       if (dom.logoutBtn.disabled) return;
+      sessionSeq += 1;
       dom.logoutBtn.disabled = true;
       realtime.disconnect();
       try {

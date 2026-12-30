@@ -6,7 +6,7 @@
 
 - **Service Worker**: `frontend/sw.js` → `CACHE_NAME = 'krug-shell-v55'` (поднят в Этапе 7 по явному запросу пользователя).
 - **Модульность**: `53` JS-файлов в `frontend/`, каждый `<= 580` строк.
-- **Тесты и проверки**: `tests/ux_ui_audit_fixes.test.ts` `48/48`, `tests/i18n.test.ts` `5/5`, `npm run build` и `npm run lint` зелёные (полный `npm test` — `250` тестов; `tests/perf.test.ts` чувствителен к нагрузке CPU).
+- **Тесты и проверки**: `tests/ux_ui_audit_fixes.test.ts` `52/52`, `tests/i18n.test.ts` `5/5`, `npm run build` и `npm run lint` зелёные (полный `npm test` — `254` теста; `tests/perf.test.ts` чувствителен к нагрузке CPU).
 - **Адаптивность и темы**: `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → `12/12` проверок переполнения: `overflowCount: 0`.
 - **Чистота CSS**: нативный `color-scheme: light` / `dark`, общие токены `--accent-teal` / `--teal-soft`, единые заголовки секций/карточек (`.modal-section-heading`, `.card-item-title`), нецелевых `createElement('b')` и статических inline-отступов в `frontend/` не осталось (кроме стилизованных `.ws-section* > b` и динамических runtime-стилей).
 
@@ -33,6 +33,10 @@
 | 20 | Завершение полного покрытия `frontend/modals/`: `onCleanup`/`closed` в Профиле и 2FA, Быстром переходе и Рабочих пространствах (`detailSeq`/`refreshSeq` + очистка `activeWorkspaceModal`) | `modals/user-modals.js`, `modals/search-help.js`, `modals/workspace-modals.js` | #46 |
 | 21 | Защита от межчатовых гонок в ленте (`markRead`, `loadOlderMessages`, `loadSeq`, `jumpToChatMessage`, массовое удаление) и блокировка двойного голосования в опросах | `feed.js`, `polls.js` | #47 |
 | 22 | Защита от асинхронных гонок в заголовке чата (`loadChatsSeq`, `selectChat`, `mute`, `unpin`, модальные колбэки), карточках сообщений (`chatId` + `onCleanup`/`closed` в редактировании), голосовых (отмена во время `getUserMedia`, отсоединённый плеер) и боковой панели (дедупликация таймера задач, микрозадачный батчинг `MutationObserver`) | `chat-header.js`, `message-item.js`, `voice.js`, `chat-info-rail.js` | #48 |
+| 23 | Защита жизненного цикла WebRTC-звонков (`joinSeq` в `startOrJoinCall`, `createPeerConnection`, `negotiateWithPeer`, `toggleVideo`, `toggleScreenShare`, `pollCallStats`) и межчатовой отправки/загрузки/черновиков/офлайн-очереди/индикатора записи в композиторе | `calls.js`, `composer.js` | #49 |
+| 24 | Игнорирование устаревших событий `WebSocket`/`EventSource` в `realtime.js`, null-проверка `typingBar`, безопасность смены аккаунта/выхода в `offline.js` (`flush`/`refresh`) и `draft-sync.js` (`scheduleSync`/`hydrateDrafts`) | `realtime.js`, `realtime-events.js`, `offline.js`, `draft-sync.js` | #50 |
+| 25 | Очистка эфемерных E2EE-ключей в `clearSession()` + `sessionSeq` в `initSession()`/`logout`, флаг `closed` в текстовом предпросмотре `ui.js`, пропуск отсоединённой кнопки в `wireInlineConfirm` и `try/finally` вокруг `prompt()` в `pwa.js` | `auth-ui.js`, `ui.js`, `pwa.js`, `e2ee.js` | #51 |
+| 26 | Финальный проход (покрыты все `53` модуля): `cacheGen` + проверка `isConnected` в `state.js`, защита от устаревших/закрытых пиров в `restartPeer`/`processCallSignalMessage` (`calls-quality.js`), `wsLoadSeq` + `userId` в `loadWorkspaces()` (`app.js`, `577L`) | `state.js`, `calls-quality.js`, `app.js`, `bots.js` | #52 |
 
 *(Этапы 5–9 внутренней полировки AI Studio поверх зеркала `krug-ai-studio`; не путать с ранним черновиком переноса `32f664cd` в `GPT_HANDOFF.md` §0M.)*
 

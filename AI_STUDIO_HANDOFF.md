@@ -53,6 +53,22 @@
    - `frontend/message-item.js` (`571L`): фиксация `chatId` в реакциях, закрепе, редактировании (+ `onCleanup`/`closed`), истории изменений и удалении.
    - `frontend/voice.js` (`389L`): блокировка `starting` и остановка дорожек при отмене во время ожидания `getUserMedia`, защита от старта/перемотки отсоединённого плеера (`isConnected === false`).
    - `frontend/chat-info-rail.js` (`453L`): отмена накопленного `pendingTasksTimer` и микрозадачная группировка `MutationObserver` (`scheduleSync`) с проверкой `isConnected`. Поведенческий тест **#48**.
+15. **Этап 23 (защита жизненного цикла WebRTC-звонков и межчатовой отправки сообщений/файлов)**:
+   - `frontend/calls.js` (`551L`, сокращён с `578L`): счётчик `joinSeq` во всех асинхронных операциях (`startOrJoinCall`, `createPeerConnection`, `negotiateWithPeer`, `toggleVideo`, `toggleScreenShare`, `pollCallStats`) — выход или смена звонка останавливает полученные медиадорожки, не создаёт осиротевших `RTCPeerConnection` и не шлёт устаревший `call_join`/`offer`.
+   - `frontend/composer.js` (`563L`, сокращён с `573L`): фиксация `chatId` на весь цикл загрузки файла, отправки, slash-команд, восстановления черновика и офлайн-очереди; отмена `mentionBlurTimer` при фокусе; проверка `voiceRecorder.isRecording()` перед включением индикатора записи. Поведенческий тест **#49**.
+16. **Этап 24 (защита realtime-подключения, офлайн-очереди и синхронизации черновиков при переподключениях и смене аккаунта)**:
+   - `frontend/realtime.js` (`363L`): проверка актуальности инстанса (`eventSource !== es`, `ws !== socket`) в `onopen`, `onmessage` и `onclose`, чтобы устаревшие сокеты/SSE не переводили статус в онлайн и не запускали лишние переподключения.
+   - `frontend/realtime-events.js` (`242L`): безопасная проверка `dom.typingBar` в событии `typing` и таймере очистки.
+   - `frontend/offline.js` (`161L`): остановка `flush()` при смене аккаунта или выходе (не отправляет чужие сообщения, не перезаписывает чужую очередь, не показывает чужой тост) и очистка памяти в `refresh()` при выходе.
+   - `frontend/draft-sync.js` (`145L`): фиксация `userId` в отложенном таймере `scheduleSync()` и `hydrateDrafts()`. Поведенческий тест **#50**.
+17. **Этап 25 (очистка ключей E2EE при выходе, защита сессии и предпросмотра файлов/PWA)**:
+   - `frontend/auth-ui.js` (`451L`): вызов `clearActiveDeviceKeys()` в `clearSession()` (ранее эфемерные E2EE-ключи оставались в памяти после выхода) + счётчик `sessionSeq` в `initSession()`, `clearSession()` и `logout` против позднего восстановления сессии.
+   - `frontend/ui.js` (`442L`): флаг `closed` в текстовом предпросмотре `openMediaPreviewModal` и пропуск `reset()` в `wireInlineConfirm` для отсоединённой кнопки.
+   - `frontend/pwa.js` (`148L`): перенос `deferredInstallPrompt.prompt()` внутрь `try/finally`, чтобы при ошибке сброс промпта и скрытие кнопки всё равно выполнялись. Поведенческий тест **#51**.
+18. **Этап 26 (финальный проход надёжности по оставшимся ядровым модулям — все 53 runtime JS-файла проверены)**:
+   - `frontend/state.js` (`331L`): счётчик `cacheGen` в `createMediaTransport` — `clearThumbCache()` отменяет устаревшие загрузки аватаров и миниатюр до `URL.createObjectURL` и записи в кэш; проверка `imgEl.isConnected !== false` перед изменением DOM/добавлением заглушки.
+   - `frontend/calls-quality.js` (`345L`): повторная проверка актуальности пира, активного чата, `signalingState !== 'closed'` и открытого WS после каждого `await` в `restartPeer()` и `processCallSignalMessage()`.
+   - `frontend/app.js` (`577L`, сокращён на `1L`): `wsLoadSeq` и проверка `userId` в `loadWorkspaces()` против перезаписи пространств после выхода/смены аккаунта. `frontend/bots.js` (`33L`) уже без собственного мутабельного состояния. Поведенческий тест **#52**.
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -87,7 +103,7 @@
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
 - **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS.
 - **Мелочь на потом**: CSS-переменная `--me-bg` объявлена в `styles.css`, но везде используется `--me-bg-grad` (оставил без правок до ревью).
-- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`48/48`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `250` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
+- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`52/52`**, `tests/i18n.test.ts` **`5/5`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `254` теста; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
 
 ## 4. Следующие шаги
 

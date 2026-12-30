@@ -343,17 +343,16 @@ function selectWorkspace(nextWorkspaceId) {
   renderChatList();
 }
 
+let wsLoadSeq = 0;
 async function loadWorkspaces() {
   if (!state.currentUser) return;
+  const userId = state.currentUser.id, seq = ++wsLoadSeq;
   try {
     const data = await api('/workspaces');
+    if (seq !== wsLoadSeq || !state.currentUser || state.currentUser.id !== userId) return;
     state.workspaces = Array.isArray(data?.workspaces) ? data.workspaces : [];
-    if (
-      state.activeWorkspaceId &&
-      !state.workspaces.some((w) => Number(w.id) === Number(state.activeWorkspaceId))
-    ) {
-      state.activeWorkspaceId = null;
-    }
+    const hasActive = state.workspaces.some((w) => Number(w.id) === Number(state.activeWorkspaceId));
+    if (state.activeWorkspaceId && !hasActive) state.activeWorkspaceId = null;
     renderWorkspaceSelect();
     renderChatList();
   } catch {}

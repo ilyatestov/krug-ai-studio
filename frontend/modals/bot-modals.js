@@ -72,8 +72,9 @@ export async function openWebhookDeliveriesModal({ api, formatTime, openModal, s
               retryBtn.disabled = true;
               try {
                 const res = await api(`/webhooks/${d.webhook_id}/deliveries/${d.id}/retry`, { method: 'POST' });
+                if (closed) return;
                 showToast(res.delivery?.ok ? 'Доставка повторена успешно' : `Повтор не удался: ${res.delivery?.error || 'ошибка'}`);
-                if (!closed) await renderList();
+                await renderList();
               } catch (err) {
                 if (closed) return;
                 showToast(err?.message || 'Не удалось повторить доставку');
@@ -141,7 +142,9 @@ export async function openBotsCatalogModal({
     const query = currentChatId ? `?chat_id=${encodeURIComponent(currentChatId)}` : '';
     const data = await api(`/bots${query}`);
     const bots = data.bots || [];
-    openModal('Каталог ботов и slash-команды', (body) => {
+    openModal('Каталог ботов и slash-команды', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack';
 
@@ -172,10 +175,13 @@ export async function openBotsCatalogModal({
             wireInlineConfirm(instBtn, 'Удалить из чата', 'Точно удалить?', async () => {
               try {
                 await api(`/bots/${b.id}/install/${currentChatId}`, { method: 'DELETE' });
+                if (closed) return true;
                 showToast(`Бот ${b.name} удалён из чата`);
                 closeModal();
                 if (onReopen) onReopen();
+                return true;
               } catch (err) {
+                if (closed) return false;
                 showToast(err?.message || 'Не удалось обновить установку бота');
                 return false;
               }
@@ -186,10 +192,12 @@ export async function openBotsCatalogModal({
               instBtn.disabled = true;
               try {
                 await api(`/bots/${b.id}/install`, { method: 'POST', body: JSON.stringify({ chat_id: currentChatId }) });
+                if (closed) return;
                 showToast(`Бот ${b.name} добавлен в чат`);
                 closeModal();
                 if (onReopen) onReopen();
               } catch (err) {
+                if (closed) return;
                 instBtn.disabled = false;
                 showToast(err?.message || 'Не удалось обновить установку бота');
               }
@@ -206,9 +214,11 @@ export async function openBotsCatalogModal({
             togBtn.disabled = true;
             try {
               await api(`/bots/${b.id}/toggle`, { method: 'PUT', body: JSON.stringify({ is_active: !b.is_active }) });
+              if (closed) return;
               closeModal();
               if (onReopen) onReopen();
             } catch (err) {
+              if (closed) return;
               togBtn.disabled = false;
               showToast(err?.message || 'Не удалось переключить бота');
             }
@@ -281,6 +291,7 @@ export async function openBotsCatalogModal({
                 commands,
               }),
             });
+            if (closed) return;
             closeModal();
             openModal('Токен бота создан', (tokBody) => {
               const tokStack = document.createElement('div');
@@ -317,6 +328,7 @@ export async function openBotsCatalogModal({
               tokBody.appendChild(tokStack);
             });
           } catch (err) {
+            if (closed) return;
             createBtn.disabled = false;
             showToast(err?.message || 'Не удалось создать бота');
           }

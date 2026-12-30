@@ -6,7 +6,7 @@
 
 - **Service Worker**: `frontend/sw.js` → `CACHE_NAME = 'krug-shell-v55'` (поднят в Этапе 7 по явному запросу пользователя).
 - **Модульность**: `53` JS-файлов в `frontend/`, каждый `<= 580` строк.
-- **Тесты и проверки**: `tests/ux_ui_audit_fixes.test.ts` `55/55`, `tests/i18n.test.ts` `6/6`, `npm run build` и `npm run lint` зелёные (полный `npm test` — `258` тестов; `tests/perf.test.ts` чувствителен к нагрузке CPU).
+- **Тесты и проверки**: `tests/ux_ui_audit_fixes.test.ts` `57/57`, `tests/i18n.test.ts` `6/6`, `npm run build` и `npm run lint` зелёные (полный `npm test` — `260` тестов; `tests/perf.test.ts` чувствителен к нагрузке CPU).
 - **Адаптивность и темы**: `1440×900`, `1280×800`, `1024×768`, `768×1024`, `390×844`, `360×800` × `dark` / `light` → `12/12` проверок переполнения: `overflowCount: 0`.
 - **Чистота CSS**: нативный `color-scheme: light` / `dark`, общие токены `--accent-teal` / `--teal-soft`, единые заголовки секций/карточек (`.modal-section-heading`, `.card-item-title`), нецелевых `createElement('b')` и статических inline-отступов в `frontend/` не осталось (кроме стилизованных `.ws-section* > b` и динамических runtime-стилей).
 
@@ -40,6 +40,8 @@
 | 27 | Исправлен баг `media.thumbUrlCache` (`undefined`) → `state.thumbUrlCache` в материалах пространства, защита `renderMediaTileGrid` от отсоединённых `<img>`, удалена неиспользуемая `--me-bg`, визуальная полировка (выделение текста, левый индикатор активного чата, hover для плиток медиа/миниатюр/файлов) | `app.js`, `modals/media-modals.js`, `styles.css`, `DESIGN_SYSTEM.md` | #53 |
 | 28 | Исправлены 2 причины красной `e2e`-джобы в GitHub CI: сохранение выбранной тёмной темы при регистрации (`PUT /users/me/theme` + `preferredTheme` в `initSession()`, т.к. backend создаёт аккаунты с `light`) и фиксация `/?lang=ru` в первом E2E-тесте для `en-US`/UTC раннеров | `auth-ui.js`, `tests/e2e/krug.e2e.spec.ts` | #54 |
 | 29 | Закрыты замечания `GPT_HANDOFF.md` §6: `closed \|\| seq !== detailSeq` во всех 7 мутациях `org-modals.js` и обновление исходных строк в `i18n.js` через `lastTranslated*Map` при динамических правках текста и атрибутов в `EN` | `modals/org-modals.js`, `i18n.js` | #55, `i18n` |
+| 30 | Защита мутаций от устаревших ответов после закрытия/навигации: `onCleanup`/`closed` во всех мутациях `admin-modals.js` (включая `mkTool`) и `bot-modals.js` (+ тост повтора вебхука), `closed \|\| seq !== detailSeq` во всех 7 мутациях `workspace-modals.js` (`557L`) | `modals/admin-modals.js`, `modals/bot-modals.js`, `modals/workspace-modals.js` | #56 |
+| 31 | Исправлен `HTTP 429` в CI E2E (allowlist `FRONTEND_STATIC_PATHS` в `server.ts` для `GET`/`HEAD` статики и `sw.js`, все API остаются под лимитом) + `clearSession()` не закрывает `#passRulesPanel` при первичном неавторизованном ответе | `server.ts`, `auth-ui.js` | #57 |
 
 *(Этапы 5–9 внутренней полировки AI Studio поверх зеркала `krug-ai-studio`; не путать с ранним черновиком переноса `32f664cd` в `GPT_HANDOFF.md` §0M.)*
 

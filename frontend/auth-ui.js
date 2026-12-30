@@ -60,6 +60,7 @@ export function createAuthController({
 
   function clearSession() {
     sessionSeq += 1;
+    const hadSession = Boolean(state.currentUser);
     clearActiveDeviceKeys();
     clearToken();
     onSyncToken('');
@@ -125,10 +126,12 @@ export function createAuthController({
     if (dom.quickSwitchBtn) dom.quickSwitchBtn.classList.add('hidden');
     dom.chatlistEl.innerHTML = '';
     dom.messagesEl.innerHTML = '';
-    const passRulesPanel = dom.$('passRulesPanel');
-    const passRulesBtn = dom.$('passRulesBtn');
-    if (passRulesPanel) passRulesPanel.classList.add('hidden');
-    if (passRulesBtn) passRulesBtn.setAttribute('aria-expanded', 'false');
+    if (hadSession) {
+      const passRulesPanel = dom.$('passRulesPanel');
+      const passRulesBtn = dom.$('passRulesBtn');
+      if (passRulesPanel) passRulesPanel.classList.add('hidden');
+      if (passRulesBtn) passRulesBtn.setAttribute('aria-expanded', 'false');
+    }
     actions.updateScrollBottomButton();
   }
 

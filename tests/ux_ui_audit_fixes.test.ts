@@ -4699,6 +4699,239 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 30: admin, bot, webhook-delivery, and workspace modals ignore stale mutation completions after close or navigation', async () => {
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const { doc, makeNode } = createFakeDom();
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openAdminModal } = await import('../frontend/modals/admin-modals.js');
+      const { openBotsCatalogModal, openWebhookDeliveriesModal } = await import('../frontend/modals/bot-modals.js');
+
+      // 1) Admin modal: closing while block POST is pending must not toast, closeModal, or reopenAdmin
+      const adminBody = makeNode('div');
+      let adminCleanup: (() => void) | null = null;
+      let adminClosed = 0;
+      let adminReopened = 0;
+      const adminToasts: string[] = [];
+      let resolveBlock!: (v: unknown) => void;
+      let blockStarted!: () => void;
+      const blockStartedP = new Promise<void>((r) => { blockStarted = r; });
+      await openAdminModal({
+        currentUser: { id: 1, username: 'admin', role: 'admin' },
+        renderMetrics: { messagesMs: 1.2 },
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p === '/admin/stats') return { users_total: 2, users_online: 1, chats_total: 1, messages_total: 5, files_total: 0 };
+          if (p === '/admin/users') return { items: [{ id: 2, username: 'bob', role: 'member', is_active: true }] };
+          if (p === '/metrics') return { cache: { hit_rate_percent: 100, hits: 1, misses: 0 }, metrics: { counters: { requests_total: 1 }, memory_mb: { heap_used: 20 } } };
+          if (p.startsWith('/admin/audit')) return { entries: [] };
+          if (p === '/webhooks') return { webhooks: [] };
+          if (p.startsWith('/admin/logs')) return { lines: [] };
+          if (p.startsWith('/admin/sessions')) return { sessions: [] };
+          if (p === '/admin/rbac') return { roles: [] };
+          if (p === '/admin/users/2/block?block=1' && opts?.method === 'POST') {
+            blockStarted();
+            return new Promise((resolve) => { resolveBlock = resolve; });
+          }
+          return {};
+        },
+        getAuthHeaders: () => ({}),
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(adminBody, (fn) => { adminCleanup = fn; }),
+        closeModal: () => { adminClosed += 1; },
+        showToast: (m: string) => { adminToasts.push(m); },
+        reopenAdmin: () => { adminReopened += 1; },
+      });
+      const blkBtn = adminBody.querySelectorAll('button').find((b) => b.textContent === 'Блок');
+      assert.ok(blkBtn, 'Admin block button must exist');
+      blkBtn!.click();
+      blkBtn!.click();
+      await blockStartedP;
+      assert.ok(adminCleanup, 'Admin modal must register onCleanup');
+      adminCleanup!();
+      resolveBlock({ ok: true });
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(adminToasts.length, 0, 'closed admin modal must not toast after stale block POST');
+      assert.equal(adminClosed, 0, 'closed admin modal must not call closeModal after stale block POST');
+      assert.equal(adminReopened, 0, 'closed admin modal must not call reopenAdmin after stale block POST');
+
+      // 2) Bots catalog: closing while POST /bots is pending must not closeModal or open token modal
+      const botBody = makeNode('div');
+      let botCleanup: (() => void) | null = null;
+      let botClosed = 0;
+      const openedTitles: string[] = [];
+      let resolveCreateBot!: (v: unknown) => void;
+      let createBotStarted!: () => void;
+      const createBotStartedP = new Promise<void>((r) => { createBotStarted = r; });
+      await openBotsCatalogModal({
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p.startsWith('/bots') && !opts?.method) return { bots: [] };
+          if (p === '/bots' && opts?.method === 'POST') {
+            createBotStarted();
+            return new Promise((resolve) => { resolveCreateBot = resolve; });
+          }
+          return {};
+        },
+        currentChatId: null,
+        isAdmin: true,
+        openModal: (title: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) => {
+          openedTitles.push(title);
+          render(botBody, (fn) => { botCleanup = fn; });
+        },
+        closeModal: () => { botClosed += 1; },
+        showToast: () => {},
+        onReopen: () => {},
+      });
+      const slugInput = botBody.querySelectorAll('input').find((i) => i.id === 'botSlugInput')!;
+      const nameInput = botBody.querySelectorAll('input').find((i) => i.id === 'botNameInput')!;
+      slugInput.value = 'test_bot';
+      nameInput.value = 'Test Bot';
+      const createBotBtn = botBody.querySelectorAll('button').find((b) => (b.textContent || '').includes('Создать бота'))!;
+      createBotBtn.click();
+      await createBotStartedP;
+      assert.ok(botCleanup, 'Bots catalog modal must register onCleanup');
+      botCleanup!();
+      resolveCreateBot({ api_token: 'secret_tok' });
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(botClosed, 0, 'closed bots modal must not call closeModal after stale POST /bots');
+      assert.deepEqual(openedTitles, ['Каталог ботов и slash-команды'], 'closed bots modal must not open token modal');
+
+      // 3) Webhook deliveries: closing while retry POST is pending must not toast
+      const whBody = makeNode('div');
+      let whCleanup: (() => void) | null = null;
+      const whToasts: string[] = [];
+      let resolveRetry!: (v: unknown) => void;
+      let retryStarted!: () => void;
+      const retryStartedP = new Promise<void>((r) => { retryStarted = r; });
+      await openWebhookDeliveriesModal({
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p.startsWith('/webhooks/deliveries')) {
+            return { deliveries: [{ id: 11, webhook_id: 3, event: 'new_message', ok: false, status_code: 500, can_retry: true, created_at: '2026-12-29T00:00:00Z' }] };
+          }
+          if (p === '/webhooks/3/deliveries/11/retry' && opts?.method === 'POST') {
+            retryStarted();
+            return new Promise((resolve) => { resolveRetry = resolve; });
+          }
+          return {};
+        },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(whBody, (fn) => { whCleanup = fn; }),
+        showToast: (m: string) => { whToasts.push(m); },
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      const retryBtn = whBody.querySelectorAll('button').find((b) => b.textContent === 'Повторить')!;
+      retryBtn.click();
+      await retryStartedP;
+      assert.ok(whCleanup, 'Webhook deliveries modal must register onCleanup');
+      whCleanup!();
+      resolveRetry({ delivery: { ok: true } });
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(whToasts.length, 0, 'closed webhook deliveries modal must not toast after stale retry');
+
+      const wsSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'modals/workspace-modals.js'), 'utf8');
+      const wsGuards = (wsSrc.match(/if \(closed \|\| seq !== detailSeq\) return/g) || []).length;
+      assert.ok(wsGuards >= 18, `expected >= 18 closed/detailSeq guards in workspace-modals.js, got ${wsGuards}`);
+
+      for (const f of ['modals/admin-modals.js', 'modals/bot-modals.js', 'modals/workspace-modals.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 31: static shell assets bypass globalRateLimiter (fixes CI E2E 429 on Test 3) and clearSession keeps #passRulesPanel open on initial unauth check', async () => {
+    const serverSrc = fs.readFileSync(path.resolve(FRONTEND_DIR, '..', 'server.ts'), 'utf8');
+    assert.ok(serverSrc.includes('FRONTEND_STATIC_PATHS'), 'server.ts must build static shell allowlist');
+    assert.ok(
+      serverSrc.includes("(req.method === 'GET' || req.method === 'HEAD') && FRONTEND_STATIC_PATHS.has(req.path)"),
+      'only GET/HEAD for verified static shell files may bypass globalRateLimiter'
+    );
+
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevLs = (globalThis as { localStorage?: unknown }).localStorage;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const { doc, makeNode } = createFakeDom();
+    const passRulesBtn = makeNode('button');
+    passRulesBtn.id = 'passRulesBtn';
+    passRulesBtn.setAttribute('aria-expanded', 'true');
+    const passRulesPanel = makeNode('div');
+    passRulesPanel.id = 'passRulesPanel';
+    const origGet = doc.getElementById.bind(doc);
+    doc.getElementById = (id: string) => {
+      if (id === 'passRulesBtn') return passRulesBtn;
+      if (id === 'passRulesPanel') return passRulesPanel;
+      return origGet(id);
+    };
+    (globalThis as { document?: unknown }).document = doc;
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+    try {
+      const { createAuthController } = await import('../frontend/auth-ui.js');
+      const authState = { currentUser: null as null | { id: number }, selectedMsgIds: new Set<number>() };
+      const authCtrl = createAuthController({
+        state: authState,
+        dom: {
+          $: (id: string) => doc.getElementById(id),
+          themeBtn: makeNode('button'),
+          wsStatusEl: makeNode('div'),
+          pinnedBanner: makeNode('div'),
+          uploadProgressWrap: makeNode('div'),
+          chatHeaderAvatar: makeNode('div'),
+          chatHeaderTitle: makeNode('div'),
+          chatHeaderMeta: makeNode('div'),
+          appEl: makeNode('div'),
+          mainEl: makeNode('main'),
+          mobileBackBtn: makeNode('button'),
+          authSection: makeNode('section'),
+          logoutBtn: makeNode('button'),
+          adminBtn: makeNode('button'),
+          chatlistEl: makeNode('div'),
+          messagesEl: makeNode('div'),
+        },
+        api: async () => ({ authenticated: false }),
+        offline: { refresh: () => {}, hasQueuedMessages: () => false, flush: async () => {} },
+        realtime: { disconnect: () => {}, connect: () => {}, getMode: () => 'off', reconnectNow: () => {} },
+        media: { clearThumbCache: () => {} },
+        actions: {
+          syncSelectionUi: () => {},
+          closeEmojiPicker: () => {},
+          syncSidebarTabs: () => {},
+          updateComposerWriteAccess: () => {},
+          updateScrollBottomButton: () => {},
+        },
+        closeModal: () => {},
+        showToast: () => {},
+        onSyncTheme: () => {},
+        onSyncToken: () => {},
+      });
+
+      // Unauthenticated initial /auth/session must NOT collapse #passRulesPanel
+      await authCtrl.initSession();
+      assert.equal(passRulesPanel.classList.contains('hidden'), false, 'initial unauth clearSession must keep #passRulesPanel open');
+      assert.equal(passRulesBtn.getAttribute('aria-expanded'), 'true');
+
+      // Explicit logout from an active session MUST reset #passRulesPanel
+      authState.currentUser = { id: 1 };
+      authCtrl.clearSession();
+      assert.equal(passRulesPanel.classList.contains('hidden'), true, 'logout clearSession must hide #passRulesPanel');
+      assert.equal(passRulesBtn.getAttribute('aria-expanded'), 'false');
+
+      const authLines = fs.readFileSync(path.join(FRONTEND_DIR, 'auth-ui.js'), 'utf8').trimEnd().split('\n').length;
+      assert.ok(authLines <= 580, `auth-ui.js must stay <= 580 lines (${authLines})`);
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { localStorage?: unknown }).localStorage = prevLs;
+      if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    }
+  });
+
 });
 
 

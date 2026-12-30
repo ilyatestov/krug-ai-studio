@@ -75,6 +75,25 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const FRONTEND_DIR = path.join(__dirname, 'frontend');
+const STATIC_SHELL_EXT_RE = /\.(?:html|js|css|ico|png|svg|jpg|jpeg|webp|json|webmanifest|map)$/i;
+
+function collectFrontendStaticPaths(dir: string, relPrefix = ''): Set<string> {
+  const out = new Set<string>(['/', '/ui', '/ui/']);
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      for (const p of collectFrontendStaticPaths(full, rel)) out.add(p);
+    } else if (entry.isFile() && STATIC_SHELL_EXT_RE.test(entry.name)) {
+      out.add(`/${rel}`);
+      out.add(`/ui/${rel}`);
+    }
+  }
+  return out;
+}
+
+const FRONTEND_STATIC_PATHS = collectFrontendStaticPaths(FRONTEND_DIR);
 
 async function getStorageGcMetricsSnapshot() {
   const runtime = getFileStorageGcRuntimeStats();
@@ -191,7 +210,13 @@ export function createApp() {
   });
 
   app.use(express.json({ limit: '2mb' }));
-  app.use(globalRateLimiter);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if ((req.method === 'GET' || req.method === 'HEAD') && FRONTEND_STATIC_PATHS.has(req.path)) {
+      next();
+      return;
+    }
+    void globalRateLimiter(req, res, next);
+  });
 
   // Lazy DB hydration on incoming API requests (no eager startup probes; static/health paths stay fast)
   app.use(async (req: Request, res: Response, next: NextFunction) => {

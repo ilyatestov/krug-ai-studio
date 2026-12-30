@@ -26,7 +26,9 @@ export async function openAdminModal({
       api('/admin/sessions?limit=30').catch(() => ({ sessions: [] })),
       api('/admin/rbac').catch(() => ({ roles: [] })),
     ]);
-    openModal('Панель администратора', (body) => {
+    openModal('Панель администратора', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack admin-modal-view';
       const kpiGrid = document.createElement('div');
@@ -63,12 +65,12 @@ export async function openAdminModal({
         b.className = 'secondary sm';
         b.textContent = label;
         b.addEventListener('click', async () => {
-          if (b.disabled) return;
+          if (b.disabled || closed) return;
           b.disabled = true;
           try {
             await handler();
           } finally {
-            b.disabled = false;
+            if (!closed) b.disabled = false;
           }
         });
         return b;
@@ -78,16 +80,20 @@ export async function openAdminModal({
         mkTool('Очистить кэш', async () => {
           try {
             await api('/admin/cache/clear', { method: 'POST' });
+            if (closed) return;
             showToast('Кэш очищен');
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось очистить кэш');
           }
         }),
         mkTool('Очистить старые файлы', async () => {
           try {
             const r = await api('/files/cleanup', { method: 'POST' });
+            if (closed) return;
             showToast(`Удалено файлов: ${r.removed}`);
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось очистить старые файлы');
           }
         }),
@@ -97,8 +103,10 @@ export async function openAdminModal({
               headers: getAuthHeaders(),
               credentials: 'same-origin',
             });
+            if (closed) return;
             if (!res.ok) throw new Error('Не удалось экспортировать аудит');
             const blob = await res.blob();
+            if (closed) return;
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -108,14 +116,17 @@ export async function openAdminModal({
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 5000);
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось экспортировать аудит');
           }
         }),
         mkTool('Снимок БД', async () => {
           try {
             const saved = await api('/admin/backup', { method: 'POST' });
+            if (closed) return;
             showToast(`Сохранено: ${saved.filename}`);
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось создать снимок БД');
           }
         }),
@@ -189,10 +200,12 @@ export async function openAdminModal({
               method: 'PUT',
               body: JSON.stringify({ role: nextRole }),
             });
+            if (closed) return;
             showToast(`Роль ${u.username}: ${nextRole}`);
             closeModal();
             reopenAdmin();
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось изменить роль');
             roleSelect.value = u.role;
           }
@@ -206,11 +219,13 @@ export async function openAdminModal({
           wireInlineConfirm(dropSess, 'Сбросить сессии', 'Точно сбросить?', async () => {
             try {
               const res = await api(`/admin/users/${u.id}/sessions`, { method: 'DELETE' });
+              if (closed) return true;
               showToast(`Завершено сессий: ${res.revoked || 0}`);
               closeModal();
               reopenAdmin();
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось завершить сессии');
               return false;
             }
@@ -224,11 +239,13 @@ export async function openAdminModal({
             try {
               const wasActive = u.is_active;
               await api(`/admin/users/${u.id}/block?block=${wasActive ? 1 : 0}`, { method: 'POST' });
+              if (closed) return true;
               showToast(wasActive ? `Пользователь ${u.username} заблокирован` : `Пользователь ${u.username} разблокирован`);
               closeModal();
               reopenAdmin();
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось изменить статус пользователя');
               return false;
             }
@@ -267,11 +284,13 @@ export async function openAdminModal({
           wireInlineConfirm(revokeBtn, 'Завершить', 'Точно завершить?', async () => {
             try {
               await api(`/admin/sessions/${s.id}`, { method: 'DELETE' });
+              if (closed) return true;
               showToast(`Сессия #${s.id} завершена`);
               closeModal();
               reopenAdmin();
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось завершить сессию');
               return false;
             }
@@ -328,10 +347,12 @@ export async function openAdminModal({
           async () => {
             try {
               await api(`/webhooks/${h.id}`, { method: 'DELETE' });
+              if (closed) return true;
               closeModal();
               reopenAdmin();
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось удалить вебхук');
               return false;
             }
@@ -385,10 +406,12 @@ export async function openAdminModal({
             method: 'POST',
             body: JSON.stringify({ url, event: hookEv.value, channel: hookCh.value }),
           });
+          if (closed) return;
           showToast('Вебхук добавлен');
           closeModal();
           reopenAdmin();
         } catch (err) {
+          if (closed) return;
           showToast(err?.message || 'Не удалось создать вебхук');
           hookAddBtn.disabled = false;
         }

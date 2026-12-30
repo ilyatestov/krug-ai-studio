@@ -80,6 +80,14 @@
 21. **Этап 29 (закрыты оба замечания из `GPT_HANDOFF.md` §6 по ревью `b2f3eb8` и i18n)**:
    - `frontend/modals/org-modals.js` (`568L`): добавлены проверки `if (closed || seq !== detailSeq) return` после каждого `await` во всех 7 мутациях (политика хранения, удаление/добавление участника, отвязка/привязка пространства, передача владения, удаление организации) — возврат к списку или закрытие модалки больше не допускают перерисовку устаревшей карточки и поздние тосты. Поведенческий тест **#55**.
    - `frontend/i18n.js` (`421L`): добавлены `lastTranslatedTextMap` / `lastTranslatedAttrMap` — динамическое обновление уже переведённого узла или атрибута (`placeholder`/`title`/`aria-label`) при активном `EN` обновляет исходник вместо отката к устаревшему значению из `WeakMap`. Тест в `tests/i18n.test.ts` (**6/6**).
+22. **Этап 30 (защита мутаций от устаревших ответов после закрытия/навигации в `admin-modals.js`, `bot-modals.js`, `workspace-modals.js`)**:
+    - `frontend/modals/admin-modals.js` (`464L`): добавлены `onCleanup` и `closed` — все мутации (`cache/clear`, `files/cleanup`, `audit/export`, `admin/backup`, смена роли, сброс сессий, блок/разблок, отзыв сессии, удаление/создание вебхука) и `finally` в `mkTool` выходят при закрытой модалке и не вызывают `closeModal(); reopenAdmin()` поверх другого экрана.
+    - `frontend/modals/bot-modals.js` (`344L`): добавлены `closed` перед `showToast` в повторе доставки вебхука и `onCleanup`/`closed` во всех 4 мутациях каталога ботов (установка/удаление из чата, переключение, создание бота — закрытое окно не открывает модалку токена).
+    - `frontend/modals/workspace-modals.js` (`557L`, сокращён с `578L`): добавлены проверки `if (closed || seq !== detailSeq) return` после каждого `await` во всех 7 мутациях (создание, вход по коду, добавление/удаление чата, добавление/удаление/выход участника, удаление пространства). Поведенческий тест **#56**.
+23. **Этап 31 (подтверждённая причина падения E2E Test 3 в GitHub CI: `HTTP 429` на статических ES-модулях и `index.html`)**:
+    - По логу GitHub Actions `52662282111`: тесты 1 и 2 прошли; каждый чистый контекст браузера делает ~`118` запросов (`~55` модулей + `63` `SHELL_ASSETS` в `sw.js`), и на 3-м тесте + retry суммарно превышался `GLOBAL_RATE_LIMIT_MAX = 300/60s`, из-за чего `globalRateLimiter` отдавал `429` вместо `auth-ui.js` (кнопка `#passRulesBtn` оставалась без обработчика) и вместо `/?lang=ru` (`#auth` не найден).
+    - `server.ts`: добавлен allowlist `FRONTEND_STATIC_PATHS` (собирается один раз из `FRONTEND_DIR` для `/`, `/ui`, `/ui/` и web-ассетов); `globalRateLimiter` пропускается только для `GET`/`HEAD` по этим точным путям, все API-роуты и любые неизвестные пути остаются под лимитом.
+    - `frontend/auth-ui.js` (`472L`): `clearSession()` теперь скрывает `#passRulesPanel` только при выходе из активной сессии (`hadSession`), чтобы первичный неавторизованный ответ `/auth/session` не захлопывал уже открытую подсказку пароля. Поведенческий тест **#57**.
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -112,8 +120,8 @@
 ## 3. Подтверждённый baseline и гигиена `krug-ai-studio`
 
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
-- **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `workspace-modals.js` — `579`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS; **`0` неиспользуемых/необъявленных** CSS-переменных; **`0` неизвестных** ссылок `dom.*`/`media.*`/`actions.*`/`realtime.*`/`offline.*`/`calls.*`.
-- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`55/55`**, `tests/i18n.test.ts` **`6/6`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `258` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
+- **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `app.js` — `577`, `workspace-modals.js` — `557`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS; **`0` неиспользуемых/необъявленных** CSS-переменных; **`0` неизвестных** ссылок `dom.*`/`media.*`/`actions.*`/`realtime.*`/`offline.*`/`calls.*`.
+- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`57/57`**, `tests/i18n.test.ts` **`6/6`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `260` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
 
 ## 4. Следующие шаги
 

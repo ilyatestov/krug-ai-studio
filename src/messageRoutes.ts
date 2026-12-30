@@ -13,6 +13,7 @@ import {
   isDbPersistenceActive,
   markMessagesReadTx,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
   searchChatMessagesInDb,
   toggleReactionTx,
 } from './db/repository.ts';
@@ -194,7 +195,16 @@ messageRouter.get('/:chat_id/messages/search', requireUser, async (req: Authenti
   if (authoritative) {
     try {
       if (query && !hasFilters) {
-        const source = await searchChatMessagesInDb(chatId, query);
+        const secureSearch = await queryChatMessagesWithAccessFromDb(
+          { chatId, limit: 200, order: 'desc' },
+          req.userId!,
+          query
+        );
+        if (secureSearch && !secureSearch.allowed) {
+          res.status(403).json({ detail: 'Доступ запрещен' });
+          return;
+        }
+        const source = secureSearch?.messages ?? await searchChatMessagesInDb(chatId, query);
         await ensureSendersLoadedFromDb(source.map((m) => m.sender_id));
         // PostgreSQL's Russian text-search configuration handles inflections; do not
         // re-apply a literal substring test to these already-matched rows.
@@ -202,7 +212,15 @@ messageRouter.get('/:chat_id/messages/search', requireUser, async (req: Authenti
       } else {
         const source: MessageRecord[] = [];
         for (let offset = 0; offset < 1000; offset += 200) {
-          const page = await queryChatMessagesFromDb({ chatId, limit: 200, offset, order: 'desc' });
+          const securePage = await queryChatMessagesWithAccessFromDb(
+            { chatId, limit: 200, offset, order: 'desc' },
+            req.userId!
+          );
+          if (securePage && !securePage.allowed) {
+            res.status(403).json({ detail: 'Доступ запрещен' });
+            return;
+          }
+          const page = securePage?.messages ?? await queryChatMessagesFromDb({ chatId, limit: 200, offset, order: 'desc' });
           if (page === null) throw new DatabasePersistenceError('Не удалось получить результаты поиска', 503);
           source.push(...page);
           if (page.length < 200) break;

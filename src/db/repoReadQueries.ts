@@ -712,7 +712,8 @@ export async function queryChatMessagesFromDb(opts: DbMessagesQueryOptions): Pro
 
 export async function queryChatMessagesWithAccessFromDb(
   opts: DbMessagesQueryOptions,
-  userId: number
+  userId: number,
+  searchQuery?: string
 ): Promise<{ allowed: boolean; messages: MessageRecord[] } | null> {
   if (!useAuthoritativePostgresReads() || getCustomDbBackendForTests()) return null;
   try {
@@ -734,13 +735,17 @@ export async function queryChatMessagesWithAccessFromDb(
           SELECT user_id
           FROM public.chat_members
           WHERE chat_id = ${opts.chatId} AND user_id = ${userId}
-          /* chat-media-member-acl-lock */
+          /* chat-member-read-acl-lock */
           FOR SHARE
         `);
         if (!membershipResult.rows?.length) return { allowed: false, messages: [] };
       }
 
       const conditions = [eq(messages.chatId, opts.chatId), eq(messages.isDeleted, 0)];
+      const trimmedSearch = searchQuery?.trim();
+      if (trimmedSearch) {
+        conditions.push(sql`(to_tsvector('russian', ${messages.body}) @@ plainto_tsquery('russian', ${trimmedSearch}) OR ${ilike(messages.body, `%${trimmedSearch}%`)})`);
+      }
       if (opts.beforeId !== undefined && opts.beforeId !== null) {
         conditions.push(lt(messages.id, opts.beforeId));
       }
@@ -774,6 +779,61 @@ export async function queryChatMessagesWithAccessFromDb(
     return result;
   } catch (error) {
     throw new DatabasePersistenceError('Не удалось получить материалы чата', 503, { cause: error });
+  }
+}
+
+export async function searchGlobalMessagesWithAccessFromDb(
+  userId: number,
+  candidateChatIds: number[],
+  query: string,
+  limit = 30
+): Promise<{ chatIds: number[]; messages: MessageRecord[] } | null> {
+  if (!useAuthoritativePostgresReads()) return null;
+  const chatIds = Array.from(new Set(candidateChatIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (chatIds.length === 0) return { chatIds: [], messages: [] };
+  try {
+    const result = await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* global-search-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { is_active: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) return { chatIds: [], messages: [] };
+
+      const membershipRows = await tx.select({ chatId: chatMembers.chatId })
+        .from(chatMembers)
+        .where(and(
+          eq(chatMembers.userId, userId),
+          inArray(chatMembers.chatId, chatIds),
+          sql`/* chat-member-read-acl-lock */ true`
+        ))
+        .orderBy(asc(chatMembers.chatId))
+        .for('share');
+      const accessibleChatIds = Array.from(new Set(membershipRows.map((row) => row.chatId)));
+      const trimmed = query.trim();
+      if (!trimmed || accessibleChatIds.length === 0) {
+        return { chatIds: accessibleChatIds, messages: [] };
+      }
+
+      const safeLimit = Math.min(100, Math.max(1, limit));
+      const rows = await tx.select()
+        .from(messages)
+        .where(and(
+          inArray(messages.chatId, accessibleChatIds),
+          eq(messages.isDeleted, 0),
+          sql`(to_tsvector('russian', ${messages.body}) @@ plainto_tsquery('russian', ${trimmed}) OR ${ilike(messages.body, `%${trimmed}%`)})`
+        ))
+        .orderBy(desc(messages.id))
+        .limit(safeLimit);
+      return { chatIds: accessibleChatIds, messages: rows.map(mapMessageRow) };
+    });
+    for (const message of result.messages) mergeMessageIntoMemDb(message);
+    return result;
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось выполнить глобальный поиск сообщений', 503, { cause: error });
   }
 }
 

@@ -110,6 +110,7 @@ export {
   savePushSubscriptionInDb,
   searchChatMessagesInDb,
   searchGlobalMessagesInDb,
+  searchGlobalMessagesWithAccessFromDb,
   searchMessagesRussianFts,
 } from './repoReadQueries.ts';
 export {

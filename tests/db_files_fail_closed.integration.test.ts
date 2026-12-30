@@ -478,7 +478,7 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     );
     const chatMedia = request(`/chats/${aclChatId}/media`, token);
     const workspaceMedia = request(`/workspaces/${aclWorkspaceId}/media`, token);
-    await waitForLockWait('chat-media-member-acl-lock', 2);
+    await waitForLockWait('chat-member-read-acl-lock', 2);
     await lockClient.query(
       'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
       [aclChatId, userId]

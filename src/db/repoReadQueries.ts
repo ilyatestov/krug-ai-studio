@@ -388,10 +388,27 @@ export async function findChatByInviteTokenFromDb(
 export async function listUserChatIdsFromDb(userId: number): Promise<number[] | null> {
   if (!useAuthoritativePostgresReads()) return null;
   try {
-    const rows = await pgDb.select({ chatId: chatMembers.chatId })
-      .from(chatMembers)
-      .where(eq(chatMembers.userId, userId));
-    return Array.from(new Set(rows.map((row) => row.chatId)));
+    return await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* ai-chat-list-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { is_active: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) return [];
+
+      const rows = await tx.select({ chatId: chatMembers.chatId })
+        .from(chatMembers)
+        .where(and(
+          eq(chatMembers.userId, userId),
+          sql`/* ai-chat-list-member-acl-lock */ true`
+        ))
+        .orderBy(asc(chatMembers.chatId))
+        .for('share');
+      return Array.from(new Set(rows.map((row) => row.chatId)));
+    });
   } catch (error) {
     throw new DatabasePersistenceError('Не удалось проверить доступ к чатам', 503, { cause: error });
   }
@@ -879,6 +896,52 @@ export async function listChatMembersWithAccessFromDb(
     });
   } catch (error) {
     throw new DatabasePersistenceError('Не удалось получить состав участников чата', 503, { cause: error });
+  }
+}
+
+export async function getRecentAuthorizedChatMessagesFromDb(
+  userId: number,
+  maxMessages = 3000
+): Promise<MessageRecord[] | null> {
+  if (!useAuthoritativePostgresReads()) return null;
+  try {
+    return await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* ai-chat-message-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { is_active: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) return [];
+
+      const membershipRows = await tx.select({ chatId: chatMembers.chatId })
+        .from(chatMembers)
+        .where(and(
+          eq(chatMembers.userId, userId),
+          sql`/* ai-chat-message-member-acl-lock */ true`
+        ))
+        .orderBy(asc(chatMembers.chatId))
+        .for('share');
+      const chatIds = Array.from(new Set(membershipRows.map((row) => row.chatId)));
+      if (chatIds.length === 0) return [];
+
+      const safeLimit = Math.min(10000, Math.max(1, maxMessages));
+      const rows = await tx.select()
+        .from(messages)
+        .where(and(
+          inArray(messages.chatId, chatIds),
+          eq(messages.isDeleted, 0)
+        ))
+        .orderBy(desc(messages.id))
+        .limit(safeLimit);
+      const result = rows.map(mapMessageRow);
+      for (const message of result) mergeMessageIntoMemDb(message);
+      return result;
+    });
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось получить сообщения для AI-поиска', 503, { cause: error });
   }
 }
 

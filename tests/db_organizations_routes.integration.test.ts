@@ -981,7 +981,9 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     const admin = await registerUser(`ai_admin_${suffix}`);
     const owner = await registerUser(`ai_owner_${suffix}`);
     const marker = `ai_private_wiki_${randomUUID()}`;
+    const chatMarker = `ai_private_chat_${randomUUID()}`;
     let workspaceId = 0;
+    let chatId = 0;
     const userIds = [admin.userId, owner.userId];
     const { db: store } = await import('../src/store.ts');
     const wiki = await import('../src/wiki.ts');
@@ -1019,6 +1021,16 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
         token: owner.token, body: { title: `Private ${suffix}`, content: marker },
       });
       assert.equal(createdPage.status, 200, JSON.stringify(createdPage.json));
+      const createdChat = await request('POST', '/chats', {
+        token: owner.token,
+        body: { kind: 'group', title: `AI private chat ${suffix}`, member_ids: [] },
+      });
+      assert.equal(createdChat.status, 200, JSON.stringify(createdChat.json));
+      chatId = Number(createdChat.json.id);
+      const postedChatMessage = await request('POST', `/chats/${chatId}/messages`, {
+        token: owner.token, body: { body: chatMarker, msg_type: 'text' },
+      });
+      assert.equal(postedChatMessage.status, 200, JSON.stringify(postedChatMessage.json));
       const { listWikiPagesFromPostgres } = await import('../src/db/wikiRepository.ts');
       const [stalePage] = await listWikiPagesFromPostgres(workspaceId);
       assert.ok(stalePage);
@@ -1048,10 +1060,15 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
       assert.ok(beforeRevoke.json.results.some((result: any) =>
         result.kind === 'wiki' && result.id === stalePage.id));
       assert.ok(seenEmbedTexts.some((text) => text.includes(marker)));
+      assert.ok(seenEmbedTexts.some((text) => text.includes(chatMarker)));
 
       await pool.query(
         'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
         [workspaceId, owner.userId]
+      );
+      await pool.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, owner.userId]
       );
       assert.equal(cachedMembers.has(owner.userId), true, 'the test must preserve the stale local membership cache');
       seenEmbedTexts.length = 0;
@@ -1062,10 +1079,12 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
       assert.equal(afterRevoke.json.results.some((result: any) =>
         result.kind === 'wiki' && result.id === stalePage.id), false);
       assert.equal(seenEmbedTexts.some((text) => text.includes(marker)), false);
+      assert.equal(seenEmbedTexts.some((text) => text.includes(chatMarker)), false);
     } finally {
       ai.resetAiForTests();
       wiki.restoreWikiSnapshot(wikiBefore);
       if (workspaceId > 0) await pool.query('DELETE FROM public.workspaces WHERE id = $1', [workspaceId]);
+      if (chatId > 0) await pool.query('DELETE FROM public.chats WHERE id = $1', [chatId]);
       await pool.query('DELETE FROM public.chats WHERE created_by = ANY($1::int[])', [userIds]);
       await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
     }

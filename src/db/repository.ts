@@ -94,6 +94,7 @@ export {
   listFilesWithAccessFromDb,
   hasActiveUserAvatarFileFromDb,
   getWikiTaskFromDb,
+  getRecentAuthorizedChatMessagesFromDb,
   isChatAdminFromDb,
   isChatMemberFromDb,
   isChatMemberOrAdminFromDb,

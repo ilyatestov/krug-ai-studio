@@ -3,7 +3,7 @@ import { Router, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { getClientIp, requireAdmin, requireUser, type AuthenticatedRequest } from './auth.ts';
 import { isSystemAdmin } from './chatService.ts';
-import { fetchChatAndMembersFromDb, isChatMemberOrAdminFromDb, isDbPersistenceActive, listUserChatIdsFromDb } from './db/repository.ts';
+import { fetchChatAndMembersFromDb, getRecentAuthorizedChatMessagesFromDb, isChatMemberOrAdminFromDb, isDbPersistenceActive, listUserChatIdsFromDb } from './db/repository.ts';
 import { isPostgresWorkspacePersistenceActive } from './db/workspaceRepository.ts';
 import { listAccessibleWikiPagesForUserFromPostgres } from './db/wikiRepository.ts';
 import { isChatE2eeEnabled } from './e2ee.ts';
@@ -463,14 +463,35 @@ aiRouter.post('/search', requireUser, async (req: AuthenticatedRequest, res: Res
     return;
   }
   const msgPool: MessageRecord[] = [];
-  for (const cid of memberChatIds) {
-    if (isChatE2eeEnabled(cid)) continue;
-    const msgs = getChatMessages(cid);
-    for (let i = msgs.length - 1; i >= 0 && msgPool.length < MAX_SEARCH_MSG_CANDIDATES * 3; i--) {
-      const m = msgs[i];
-      if (!m || m.is_deleted || isE2eeProtected(m)) continue;
-      if (String(m.body || '').trim().length < 3) continue;
-      msgPool.push(m);
+  if (isDbPersistenceActive()) {
+    try {
+      const authoritativeMessages = await getRecentAuthorizedChatMessagesFromDb(
+        userId,
+        MAX_SEARCH_MSG_CANDIDATES * 3
+      );
+      if (authoritativeMessages === null) {
+        throw new Error('PostgreSQL-authoritative chat reads are unavailable');
+      }
+      for (const message of authoritativeMessages) {
+        if (isChatE2eeEnabled(message.chat_id)) continue;
+        if (message.is_deleted || isE2eeProtected(message)) continue;
+        if (String(message.body || '').trim().length < 3) continue;
+        msgPool.push(message);
+      }
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить доступ к сообщениям чата' });
+      return;
+    }
+  } else {
+    for (const cid of memberChatIds) {
+      if (isChatE2eeEnabled(cid)) continue;
+      const msgs = getChatMessages(cid);
+      for (let i = msgs.length - 1; i >= 0 && msgPool.length < MAX_SEARCH_MSG_CANDIDATES * 3; i--) {
+        const m = msgs[i];
+        if (!m || m.is_deleted || isE2eeProtected(m)) continue;
+        if (String(m.body || '').trim().length < 3) continue;
+        msgPool.push(m);
+      }
     }
   }
   msgPool

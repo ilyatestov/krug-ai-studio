@@ -73,13 +73,17 @@ async function lockNewAvatarReference(
   nextPath: string | null | undefined
 ): Promise<void> {
   if ((currentPath || null) === (nextPath || null)) return;
+  const currentFileId = extractAvatarFileId(currentPath);
   const fileId = extractAvatarFileId(nextPath);
+  const lockIds = Array.from(new Set([currentFileId, fileId].filter((id): id is number => id !== null)))
+    .sort((a, b) => a - b);
+  for (const id of lockIds) {
+    await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${id}`}))`);
+  }
   if (fileId === null) return;
 
-  // Serialize avatar references with orphan cleanup. The file-row key-share
-  // lock also prevents a concurrent FK-backed message attachment from racing
-  // a delete that already holds FOR UPDATE on the same file row.
-  await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${fileId}`}))`);
+  // Serialize avatar references with orphan cleanup and download ACL snapshots.
+  // The file-row key-share lock also synchronizes FK-backed attachments.
   const result = await exec.execute(sql`SELECT id FROM public.files WHERE id = ${fileId} FOR KEY SHARE`);
   if (!result.rows?.length) {
     throw new DatabasePersistenceError('Файл аватара не найден', 409);

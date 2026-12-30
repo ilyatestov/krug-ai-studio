@@ -172,6 +172,52 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     staleFileId = null;
   });
 
+  it('uses the avatar writer lock order when download authorization overlaps a profile avatar update', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const upload = await fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        filename: `avatar_lock_order_${suffix}.txt`,
+        mime_type: 'text/plain',
+        content_base64: Buffer.from('safe avatar lock ordering').toString('base64'),
+      }),
+    });
+    const uploaded = await upload.json() as any;
+    assert.equal(upload.status, 200, JSON.stringify(uploaded));
+    const fileId = Number(uploaded.id);
+    aclFileIds.push(fileId);
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query('SELECT id FROM public.users WHERE id = $1 FOR UPDATE', [userId]);
+
+    const download = fetch(`${baseUrl}/files/${fileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await waitForLockWait('file-download-actor-acl-lock');
+
+    await lockClient.query(
+      'UPDATE public.users SET avatar_path = $2 WHERE id = $1',
+      [userId, `/files/${fileId}?preview=1`]
+    );
+    await lockClient.query(
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      [`krug:avatar-file:${fileId}`]
+    );
+    await lockClient.query('SELECT id FROM public.files WHERE id = $1 FOR KEY SHARE', [fileId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await download;
+    assert.equal(result.status, 200, await result.text());
+    await pool.query('UPDATE public.users SET avatar_path = NULL WHERE id = $1', [userId]);
+  });
+
   it('requires live chat membership to delete chat-scoped uploads and blocks generic chat-avatar deletion', async () => {
     const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
     const chatResult = await pool.query(

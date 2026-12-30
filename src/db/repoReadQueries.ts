@@ -217,17 +217,24 @@ export async function fetchFileWithReadAccessFromDb(
   if (!useAuthoritativePostgresReads()) return undefined;
   try {
     return await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* file-download-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as
+        | { role: string; is_active: number | boolean }
+        | undefined;
+
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${fileId}`}))`);
       const fileRows = await tx.select().from(files).where(eq(files.id, fileId)).for('update');
       const row = fileRows[0];
       if (!row) return null;
-
       const file = mapDbFileRow(row);
-      const userRows = await tx.select({
-        role: users.role,
-        isActive: users.isActive,
-      }).from(users).where(eq(users.id, userId)).for('share').limit(1);
-      if (userRows[0]?.isActive !== 1) return { file, allowed: false };
-      if (userRows[0]?.role === 'admin') return { file, allowed: true };
+      if (!actor || Number(actor.is_active) !== 1) return { file, allowed: false };
+      if (actor.role === 'admin') return { file, allowed: true };
 
       const [messageChats, avatarChats] = await Promise.all([
         tx.select({ chatId: messages.chatId })
@@ -259,7 +266,7 @@ export async function fetchFileWithReadAccessFromDb(
         ))
         .limit(1);
       return { file, allowed: avatarRows.length > 0 || file.uploader_id === userId };
-    }, { isolationLevel: 'serializable' });
+    });
   } catch (error) {
     throw fileAclFailure(error);
   }
@@ -276,22 +283,24 @@ export async function deleteFileWithAccessFromDb(
   if (!useAuthoritativePostgresReads()) return undefined;
   try {
     return await pgDb.transaction(async (tx) => {
+      const userRows = await tx.select({
+        role: users.role,
+        isActive: users.isActive,
+      }).from(users)
+        .where(eq(users.id, userId))
+        .for('share')
+        .limit(1);
+      if (userRows[0]?.isActive !== 1) return { status: 'forbidden' };
+
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${fileId}`}))`);
       const fileRows = await tx.select().from(files).where(eq(files.id, fileId)).for('update');
       const row = fileRows[0];
       if (!row) return { status: 'not_found' };
-
       const file = mapDbFileRow(row);
-      const [userRows, avatarChats] = await Promise.all([
-        tx.select({
-          role: users.role,
-          isActive: users.isActive,
-        }).from(users).where(eq(users.id, userId)).for('share').limit(1),
-        tx.select({ id: chats.id })
-          .from(chats)
-          .where(or(eq(chats.avatarPath, `/files/${fileId}`), like(chats.avatarPath, `/files/${fileId}?%`))),
-      ]);
+      const avatarChats = await tx.select({ id: chats.id })
+        .from(chats)
+        .where(or(eq(chats.avatarPath, `/files/${fileId}`), like(chats.avatarPath, `/files/${fileId}?%`)));
       const isAdmin = userRows[0]?.isActive === 1 && userRows[0]?.role === 'admin';
-      if (userRows[0]?.isActive !== 1) return { status: 'forbidden' };
       if (!isAdmin && file.uploader_id !== userId) return { status: 'forbidden' };
       if (!isAdmin && avatarChats.length > 0) return { status: 'chat_avatar_forbidden' };
 
@@ -334,7 +343,7 @@ export async function deleteFileWithAccessFromDb(
         file,
         deletedRef: { storageKey: deleted.storageKey ?? null, checksum: deleted.checksum },
       };
-    }, { isolationLevel: 'serializable' });
+    });
   } catch (error) {
     throw fileAclFailure(error);
   }

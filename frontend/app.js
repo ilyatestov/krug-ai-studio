@@ -392,6 +392,7 @@ function openActiveWorkspaceWiki() {
   const ws = (state.workspaces || []).find((w) => Number(w.id) === Number(state.activeWorkspaceId))
     || (state.workspaces || [])[0];
   if (!ws) {
+    showToast('Создайте или выберите пространство для базы знаний');
     dom.workspaceManageBtn?.click();
     return;
   }

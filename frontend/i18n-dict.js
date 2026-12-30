@@ -172,6 +172,8 @@ export const CORE_RU_TO_EN = {
   // Feed, upload, reply, selection
   'Отпустите файл для отправки в текущий чат': 'Drop a file to send it to this chat',
   'Загрузка…': 'Uploading…',
+  'Новые сообщения': 'New messages',
+  'Показать ранние сообщения': 'Show earlier messages',
   'В конец чата': 'Scroll to bottom',
   'Прокрутить вниз': 'Scroll down',
   'Отменить ответ': 'Cancel reply',

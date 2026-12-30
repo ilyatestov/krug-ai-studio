@@ -87,6 +87,71 @@ function isTransientIdleDbError(err: unknown): boolean {
   return /connection terminated unexpectedly|terminating connection due to administrator command|server closed the connection unexpectedly/i.test(msg);
 }
 
+type ErrorListenerClient = {
+  on?: (event: string, listener: (err: unknown) => void) => unknown;
+  removeListener?: (event: string, listener: (err: unknown) => void) => unknown;
+};
+
+function logPoolClientError(scope: 'idle' | 'active', err: unknown): void {
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const message = err instanceof Error ? err.message : String(err);
+  const label = scope === 'idle' ? 'Idle SQL pool client' : 'Checked-out SQL pool client';
+  if (isTransientIdleDbError(err)) {
+    // pg.Pool discards dead idle clients and marks errored active clients non-queryable (_queryable = false).
+    console.warn(`[db] ${label} closed transiently (${code || 'disconnect'}): ${message}`);
+    return;
+  }
+  console.error(`[db] Unexpected error on ${label.toLowerCase()} (${code || 'unknown'}): ${message}`);
+}
+
+export function attachPoolErrorHandlers(target: Pick<Pool, 'on'>): void {
+  const marker = target as unknown as { __krugErrorHandlersAttached?: boolean };
+  if (marker.__krugErrorHandlersAttached) return;
+  marker.__krugErrorHandlersAttached = true;
+
+  const activeClientListeners = new WeakMap<object, (err: unknown) => void>();
+
+  const detachActiveListener = (client: unknown) => {
+    if (!client || typeof client !== 'object') return;
+    const listener = activeClientListeners.get(client);
+    if (!listener) return;
+    activeClientListeners.delete(client);
+    const emitter = client as ErrorListenerClient;
+    if (typeof emitter.removeListener === 'function') {
+      emitter.removeListener('error', listener);
+    }
+  };
+
+  // Handles errors forwarded by pg-pool for idle clients.
+  target.on('error', (err) => {
+    logPoolClientError('idle', err);
+  });
+
+  // pg-pool removes its idleListener right after emitting 'acquire', leaving checked-out clients
+  // with no 'error' listener. Attach a transient listener so unexpected disconnects reject active
+  // queries cleanly instead of triggering process uncaughtException crashes.
+  target.on('acquire', (client: unknown) => {
+    if (!client || typeof client !== 'object') return;
+    const emitter = client as ErrorListenerClient;
+    if (typeof emitter.on !== 'function' || activeClientListeners.has(client)) return;
+    const listener = (err: unknown) => {
+      logPoolClientError('active', err);
+    };
+    activeClientListeners.set(client, listener);
+    emitter.on('error', listener);
+  });
+
+  // pg-pool re-attaches its idleListener before emitting 'release', so detaching here never leaves
+  // the client unprotected and prevents duplicate idle logging or listener leaks.
+  target.on('release', (_err: unknown, client: unknown) => {
+    detachActiveListener(client);
+  });
+
+  target.on('remove', (client: unknown) => {
+    detachActiveListener(client);
+  });
+}
+
 export const createPool = (): Pool => {
   if (!global._postgresPool) {
     global._postgresPool = new Pool({
@@ -101,19 +166,9 @@ export const createPool = (): Pool => {
       keepAlive: true,
       keepAliveInitialDelayMillis: 10000,
     });
-
-    global._postgresPool.on('error', (err) => {
-      const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
-      const message = err instanceof Error ? err.message : String(err);
-      if (isTransientIdleDbError(err)) {
-        // pg.Pool automatically discards dead idle clients and opens a fresh one on the next query.
-        console.warn(`[db] Idle SQL pool client closed transiently (${code || 'disconnect'}): ${message}`);
-        return;
-      }
-      console.error(`[db] Unexpected error on idle SQL pool client (${code || 'unknown'}): ${message}`);
-    });
-    instrumentPoolQuery(global._postgresPool);
   }
+  attachPoolErrorHandlers(global._postgresPool);
+  instrumentPoolQuery(global._postgresPool);
   return global._postgresPool;
 };
 

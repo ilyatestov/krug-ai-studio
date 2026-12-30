@@ -171,6 +171,7 @@ export function createChatController({
   }
 
   async function loadChats() {
+    if (!state.currentUser) return;
     const seq = ++loadChatsSeq;
     try {
       const q = dom.chatSearchInput.value.trim();

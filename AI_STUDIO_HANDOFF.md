@@ -88,6 +88,23 @@
     - По логу GitHub Actions `52662282111`: тесты 1 и 2 прошли; каждый чистый контекст браузера делает ~`118` запросов (`~55` модулей + `63` `SHELL_ASSETS` в `sw.js`), и на 3-м тесте + retry суммарно превышался `GLOBAL_RATE_LIMIT_MAX = 300/60s`, из-за чего `globalRateLimiter` отдавал `429` вместо `auth-ui.js` (кнопка `#passRulesBtn` оставалась без обработчика) и вместо `/?lang=ru` (`#auth` не найден).
     - `server.ts`: добавлен allowlist `FRONTEND_STATIC_PATHS` (собирается один раз из `FRONTEND_DIR` для `/`, `/ui`, `/ui/` и web-ассетов); `globalRateLimiter` пропускается только для `GET`/`HEAD` по этим точным путям, все API-роуты и любые неизвестные пути остаются под лимитом.
     - `frontend/auth-ui.js` (`472L`): `clearSession()` теперь скрывает `#passRulesPanel` только при выходе из активной сессии (`hadSession`), чтобы первичный неавторизованный ответ `/auth/session` не захлопывал уже открытую подсказку пароля. Поведенческий тест **#57**.
+24. **Этап 32 (финальное закрытие `onCleanup`/`closed` в `chat-manage.js` и `media-modals.js` + браузерные проверки по `GPT_HANDOFF.md` §6)**:
+    - `frontend/modals/chat-manage.js` (`555L`): добавлены `onCleanup`/`closed` во все 3 модалки (`openNewChatModal`, `openMembersModal`, `openChatSettingsModal` — создание чата, удаление/добавление участников, аватар, сохранение, закреп, архив, пригласительная ссылка).
+    - `frontend/modals/media-modals.js` (`567L`): добавлен `onCleanup`/`closed` в `openPinnedMessagesModal` (открепление сообщения).
+    - `tests/e2e/krug.e2e.spec.ts`: добавлены живая браузерная проверка `MutationObserver` при динамической замене текста/атрибута в активном `EN` и проверка цикла открытия/закрытия/повторного открытия модалки `#newChatBtn`. Поведенческий тест **#58**.
+25. **Этап 33 (фикс краша `pg-pool` по ручному Fix-It + 3 правки по живому Chromium-аудиту `light`/`dark`)**:
+    - `src/db/index.ts` (по явному запросу Fix-It на `Uncaught exception: Error: Connection terminated unexpectedly`): добавлен идемпотентный `attachPoolErrorHandlers()` с обработкой `'error'` для выданных через `pool.connect()` клиентов (`acquire`/`release`/`remove` + `WeakMap`), чтобы обрыв связи с БД не ронял процесс; регрессионный тест в `tests/resilience_failover.test.ts`.
+    - `frontend/styles.css`: усилен селектор `.tasks-view-switch.help-tabs` (`display: grid; grid-template-columns: repeat(3, minmax(0, 1fr))` + `.help-tabs .help-tab-btn { width: 100%; }`), т.к. поздний `.tasks-view-switch` (`inline-flex`) ломал ширину вкладок в окне `?`.
+    - `frontend/ui.js`: `openModal()` теперь фокусирует активную вкладку `[role="tab"][aria-selected="true"]` вместо первого неактивного таба (убрана ложная синяя рамка на `Телефон`/`Mobile` при открытии `О Круге`/`About Krug`).
+    - `frontend/chat-header.js`: добавлен ранний `if (!state.currentUser) return;` в `loadChats()`, чтобы до входа не возникало `401` на `/chats/?archived=0|1`. Поведенческий тест **#59**.
+26. **Этап 34 (живой `EN`-аудит авторизованного рабочего пространства и модалок в Chromium `light`, `1440×900` / `768×1024`)**:
+    - `frontend/i18n-dict.js`: добавлены `'Новые сообщения'` и `'Показать ранние сообщения'`.
+    - `frontend/i18n.js`: добавлены динамические шаблоны для дат ленты (`13 декабря` / `5 января 2025`), прогресса и исполнителя задач (`Выполнено X из Y (Z%)`, `Исп.: ...`), подсказок аватаров (`Открыть профиль (...)`, `Профиль: ...`); разрешён перевод известных словарных `<option>` фильтров поиска (`Все типы`, `Медиа`, `Файлы`, `Голосовые`, `Ссылки`, `Опросы`) при сохранении нетронутыми пользовательских значений и гарантированном возврате `EN → RU`. Тест `tests/i18n.test.ts` **#7**.
+27. **Этап 35 (глубокий визуальный и `EN`-аудит 7 оставшихся модалок в Chromium `dark`/`light`, `1440×900` / `390×844`)**:
+    - `frontend/modals/task-modals.js` + `frontend/i18n-dict-modals.js`: первая колонка Канбана переименована из `'Новые'` в `'К выполнению'` (`To do` в `EN` вместо ошибочного `Unread`).
+    - `frontend/modals/workspace-modals.js` + `frontend/i18n-dict-modals.js`: кнопка входа по коду пространства переименована из `'Войти'` в `'Присоединиться'` (`Join` в `EN` вместо ошибочного `Sign in`).
+    - `frontend/app.js` + `frontend/i18n-dict-modals.js`: при клике на «Базу знаний» без пространств добавлен поясняющий тост `'Создайте или выберите пространство для базы знаний'` перед открытием модалки пространств.
+    - `frontend/i18n.js`: добавлены динамические шаблоны для `Активные сессии (N)`, `роль: ... · 2FA: вкл/выкл` (Профиль), `был(а) в сети ...` / `в сети` (Участники) и `Вставить <emoji>`. Расширен тест `tests/i18n.test.ts` **#7**.
 
 ## 2. Точная карта расхождений Этапов 4–7 (`krug-ai-studio` vs `krug/main`)
 
@@ -121,7 +138,7 @@
 
 - **Схема/миграции (read-only сверка)**: `src/db/schema.ts` — **`30` `pgTable`** (`29` + `schema_migrations`); `src/db/migrate.ts` — **`16` миграций** (`0001_gin_russian_fts` … `0016_wiki_pages_revisions`).
 - **Frontend-гигиена**: `53/53` JS-файлов `<= 580` строк (макс. `app.js` — `577`, `workspace-modals.js` — `557`); `sw.js` precache `61/61` файлов на диске (`52/52` runtime JS); **`0` совпадений** `TODO`/`FIXME`/`console.log`/`alert`/`confirm` в JS; **`0` неиспользуемых/необъявленных** CSS-переменных; **`0` неизвестных** ссылок `dom.*`/`media.*`/`actions.*`/`realtime.*`/`offline.*`/`calls.*`.
-- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`57/57`**, `tests/i18n.test.ts` **`6/6`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `260` тестов; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
+- **Тесты и сборка**: `tests/ux_ui_audit_fixes.test.ts` **`59/59`**, `tests/i18n.test.ts` **`7/7`**, `compile_applet` + `lint_applet` зелёные (полный `npm test` — `264` теста; нагрузочный `tests/perf.test.ts` чувствителен к CPU контейнера).
 
 ## 4. Следующие шаги
 

@@ -4932,6 +4932,216 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     }
   });
 
+  it('Stage 32: chat-manage (new chat, members, settings) and pinned messages modals ignore stale mutations after close', async () => {
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const { doc, makeNode } = createFakeDom();
+    (globalThis as { document?: unknown }).document = doc;
+    try {
+      const { openNewChatModal, openChatSettingsModal } = await import('../frontend/modals/chat-manage.js');
+      const { openPinnedMessagesModal } = await import('../frontend/modals/media-modals.js');
+
+      // 1) openNewChatModal: close while POST /chats/ is pending -> no closeModal, no onCreated
+      const ncBody = makeNode('div');
+      let ncCleanup: (() => void) | null = null;
+      let ncClosed = 0;
+      let ncCreated = 0;
+      let resolveCreate!: (v: unknown) => void;
+      let createStarted!: () => void;
+      const createStartedP = new Promise<void>((r) => { createStarted = r; });
+      openNewChatModal({
+        currentUser: { id: 1 },
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p === '/users') return { users: [] };
+          if (p === '/chats/' && opts?.method === 'POST') {
+            createStarted();
+            return new Promise((resolve) => { resolveCreate = resolve; });
+          }
+          return {};
+        },
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(ncBody, (fn) => { ncCleanup = fn; }),
+        closeModal: () => { ncClosed += 1; },
+        onCreated: async () => { ncCreated += 1; },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const titleInp = ncBody.querySelectorAll('input')[0];
+      titleInp.value = 'Race Chat';
+      const createBtn = ncBody.querySelectorAll('button').find((b) => b.textContent === 'Создать')!;
+      createBtn.click();
+      await createStartedP;
+      assert.ok(ncCleanup, 'openNewChatModal must register onCleanup');
+      ncCleanup!();
+      resolveCreate({ id: 42 });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(ncClosed, 0, 'closed new-chat modal must not call closeModal');
+      assert.equal(ncCreated, 0, 'closed new-chat modal must not call onCreated');
+
+      // 2) openChatSettingsModal: close while PUT /chats/:id is pending -> no closeModal, no onSaved
+      const csBody = makeNode('div');
+      let csCleanup: (() => void) | null = null;
+      let csClosed = 0;
+      let csSaved = 0;
+      let resolveSave!: (v: unknown) => void;
+      let saveStarted!: () => void;
+      const saveStartedP = new Promise<void>((r) => { saveStarted = r; });
+      openChatSettingsModal({
+        currentChatId: 7,
+        currentChatInfo: { kind: 'group', title: 'Old', topic: '', my_role: 'owner' },
+        currentUser: { id: 1, role: 'member' },
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p === '/chats/7' && opts?.method === 'PUT') {
+            saveStarted();
+            return new Promise((resolve) => { resolveSave = resolve; });
+          }
+          return {};
+        },
+        fetchAvatarUrl: async () => '',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(csBody, (fn) => { csCleanup = fn; }),
+        closeModal: () => { csClosed += 1; },
+        showToast: () => {},
+        onSaved: () => { csSaved += 1; },
+        onArchived: () => {},
+        onTogglePinChat: async () => {},
+      });
+      const saveBtn = csBody.querySelectorAll('button').find((b) => b.textContent === 'Сохранить')!;
+      saveBtn.click();
+      await saveStartedP;
+      assert.ok(csCleanup, 'openChatSettingsModal must register onCleanup');
+      csCleanup!();
+      resolveSave({ ok: true });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(csClosed, 0, 'closed settings modal must not call closeModal');
+      assert.equal(csSaved, 0, 'closed settings modal must not call onSaved');
+
+      // 3) openPinnedMessagesModal: close while unpin POST is pending -> no toast, no closeModal
+      const pmBody = makeNode('div');
+      let pmCleanup: (() => void) | null = null;
+      let pmClosed = 0;
+      const pmToasts: string[] = [];
+      let resolveUnpin!: (v: unknown) => void;
+      let unpinStarted!: () => void;
+      const unpinStartedP = new Promise<void>((r) => { unpinStarted = r; });
+      openPinnedMessagesModal({
+        chatId: 7,
+        pinnedMessages: [{ id: 9, body: 'Pinned', sender_username: 'alice', created_at: '2026-12-30T00:00:00Z' }],
+        canUnpin: true,
+        api: async (p: string, opts?: { method?: string }) => {
+          if (p === '/chats/7/pin' && opts?.method === 'POST') {
+            unpinStarted();
+            return new Promise((resolve) => { resolveUnpin = resolve; });
+          }
+          return {};
+        },
+        formatTime: () => '10:00',
+        openModal: (_t: string, render: (b: FakeNode, onCleanup?: (fn: () => void) => void) => void) =>
+          render(pmBody, (fn) => { pmCleanup = fn; }),
+        closeModal: () => { pmClosed += 1; },
+        showToast: (m: string) => { pmToasts.push(m); },
+        onJump: () => {},
+        onPinnedUpdated: () => {},
+      });
+      const unpinBtn = pmBody.querySelectorAll('button').find((b) => b.textContent === 'Открепить')!;
+      unpinBtn.click();
+      await unpinStartedP;
+      assert.ok(pmCleanup, 'openPinnedMessagesModal must register onCleanup');
+      pmCleanup!();
+      resolveUnpin({ pinned_messages: [] });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(pmClosed, 0, 'closed pinned modal must not call closeModal');
+      assert.equal(pmToasts.length, 0, 'closed pinned modal must not emit toast');
+
+      for (const f of ['modals/chat-manage.js', 'modals/media-modals.js']) {
+        const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+        assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+      }
+      const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+      assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('Stage 33: help tabs stay full-width 3-col grid, tabbed modals focus active tab, and loadChats skips unauth calls', async () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    assert.match(css, /\.tasks-view-switch\.help-tabs\s*\{[^}]*display:\s*grid;[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+    assert.match(css, /\.help-tabs\s+\.help-tab-btn\s*\{[^}]*width:\s*100%;/s);
+
+    const { createModalController } = await import('../frontend/ui.js');
+    const mkBtn = (label: string, selected: boolean) => {
+      let focused = 0;
+      return {
+        tagName: 'BUTTON',
+        disabled: false,
+        textContent: label,
+        isConnected: true,
+        offsetParent: {},
+        attrs: { role: 'tab', 'aria-selected': String(selected) } as Record<string, string>,
+        getAttribute(name: string) { return this.attrs[name] ?? null; },
+        hasAttribute(name: string) { return name in this.attrs; },
+        matches(sel: string) {
+          if (sel === '[role="tab"][aria-selected="true"]') return selected;
+          return /button/i.test(sel);
+        },
+        focus() { focused += 1; },
+        get focusedCount() { return focused; },
+      };
+    };
+    const t0 = mkBtn('Mobile', false);
+    const t1 = mkBtn('Desktop', false);
+    const t2 = mkBtn('About Krug', true);
+    const modalBackdrop = {
+      style: { display: 'none' },
+      setAttribute() {},
+      removeAttribute() {},
+      querySelectorAll: () => [t0, t1, t2],
+    };
+    const modalBody = {
+      innerHTML: '',
+      appendChild() {},
+      querySelectorAll: () => [t0, t1, t2],
+      querySelector: (sel: string) => (sel === '[role="tab"][aria-selected="true"]' ? t2 : null),
+    };
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    try {
+      const ctrl = createModalController(modalBackdrop as unknown as HTMLElement, { textContent: '' } as HTMLElement, modalBody as unknown as HTMLElement);
+      ctrl.openModal('Help', () => {});
+      assert.equal(t0.focusedCount, 0, 'inactive first tab must not steal initial focus');
+      assert.equal(t2.focusedCount, 1, 'active selected tab must receive initial focus');
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    const { createChatController } = await import('../frontend/chat-header.js');
+    let apiCalls = 0;
+    const chatCtrl = createChatController({
+      state: { currentUser: null, showArchived: 0, chats: [] },
+      dom: { chatSearchInput: { value: '' }, chatlistEl: { innerHTML: '' } },
+      api: async () => { apiCalls += 1; return { items: [] }; },
+      media: {},
+      formatTime: () => '',
+      localizeChatKind: (k: string) => k,
+      actions: { renderChatList: () => {} },
+      openModal: () => {},
+      closeModal: () => {},
+      showToast: () => {},
+    });
+    await chatCtrl.loadChats();
+    assert.equal(apiCalls, 0, 'loadChats must not issue /chats/ requests when signed out');
+
+    for (const f of ['ui.js', 'chat-header.js']) {
+      const lines = fs.readFileSync(path.join(FRONTEND_DIR, f), 'utf8').trimEnd().split('\n').length;
+      assert.ok(lines <= 580, `${f} must stay <= 580 lines (${lines})`);
+    }
+    const swSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'sw.js'), 'utf8');
+    assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
+  });
+
 });
 
 

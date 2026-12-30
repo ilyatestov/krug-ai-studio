@@ -155,9 +155,31 @@ test.describe('Krug E2E Flows', () => {
     await page.click('#langBtn');
     await expect(page.locator('#langBtn')).toHaveAttribute('data-lang', 'en');
     await expect(page).toHaveTitle(/Krug/i);
+
+    // Real MutationObserver dynamic update check while EN is active (per GPT_HANDOFF.md §6)
+    const dynamicUpdated = await page.evaluate(async () => {
+      const btn = document.getElementById('loginBtn');
+      const u = document.getElementById('u');
+      if (!btn || !u) return { ok: false, reason: 'missing nodes' };
+      btn.textContent = 'Создать аккаунт';
+      u.setAttribute('placeholder', 'Название чата');
+      await new Promise((r) => setTimeout(r, 80));
+      const enText = btn.textContent;
+      const enPh = u.getAttribute('placeholder');
+      return { ok: enText === 'Create account' && enPh === 'Chat title', enText, enPh };
+    });
+    expect(dynamicUpdated.ok).toBe(true);
+
     await page.click('#langBtn');
     await expect(page.locator('#langBtn')).toHaveAttribute('data-lang', 'ru');
     await expect(page).toHaveTitle(/Круг/i);
+    // Restore original auth button text/placeholder before submitting signup
+    await page.evaluate(() => {
+      const btn = document.getElementById('loginBtn');
+      const u = document.getElementById('u');
+      if (btn) btn.textContent = 'Войти';
+      if (u) u.setAttribute('placeholder', 'Например, alex_k');
+    });
 
     // Narrow 360x740 light theme auth overflow guard
     await page.setViewportSize({ width: 360, height: 740 });
@@ -174,6 +196,11 @@ test.describe('Krug E2E Flows', () => {
     await expect(page.locator('#app')).toBeVisible({ timeout: 10_000 });
     expect(await hasOverflow()).toBe(false);
 
+    // Real modal open/close/reopen lifecycle check before creating chat
+    await page.click('#newChatBtn');
+    await expect(page.locator('#modalBackdrop')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#modalBackdrop')).not.toBeVisible();
     await page.click('#newChatBtn');
     await page.fill('#modalBody input[placeholder="Название чата"]', `Mob ${suffix}`);
     await page.click('#modalBody button:has-text("Создать")');

@@ -220,7 +220,14 @@ export function createModalController(modalBackdrop, modalTitle, modalBody) {
     }
     const bodyFocusable = getFocusableElements(modalBody);
     const fallbackFocusable = getFocusableElements(modalBackdrop);
-    const focusTarget = bodyFocusable[0] || fallbackFocusable[0];
+    const activeTabEl =
+      typeof modalBody.querySelector === 'function'
+        ? modalBody.querySelector('[role="tab"][aria-selected="true"]')
+        : null;
+    const focusTarget =
+      (activeTabEl && bodyFocusable.includes(activeTabEl) ? activeTabEl : null) ||
+      bodyFocusable[0] ||
+      fallbackFocusable[0];
     if (focusTarget && typeof focusTarget.focus === 'function') {
       focusTarget.focus();
     }

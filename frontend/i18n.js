@@ -173,6 +173,55 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^Найдено:\s*(\d+)$/);
   if (m) return `Found: ${m[1]}`;
 
+  m = trimmed.match(/^Выполнено\s+(\d+)\s+из\s+(\d+)\s*\((\d+)%\)$/);
+  if (m) return `Completed ${m[1]} of ${m[2]} (${m[3]}%)`;
+
+  m = trimmed.match(/^Исп\.:\s*([\s\S]+)$/);
+  if (m) return `Assignee: ${m[1]}`;
+
+  m = trimmed.match(/^Открыть профиль\s*\(([^)]+)\)$/);
+  if (m) return `Open profile (${m[1]})`;
+
+  m = trimmed.match(/^Профиль:\s*([\s\S]+)$/);
+  if (m) return `Profile: ${m[1]}`;
+
+  m = trimmed.match(/^Вставить\s+(.+)$/);
+  if (m) return `Insert ${m[1]}`;
+
+  m = trimmed.match(/^Активные сессии\s*\((\d+)\)$/);
+  if (m) return `Active sessions (${m[1]})`;
+
+  m = trimmed.match(/^(.+?)\s*·\s*роль:\s*([^·]+?)\s*·\s*2FA:\s*(вкл|выкл)$/);
+  if (m) return `${m[1]} · role: ${m[2].trim()} · 2FA: ${m[3] === 'вкл' ? 'on' : 'off'}`;
+
+  m = trimmed.match(/^(.+?)\s*·\s*был\(а\)\s+в сети\s+([\s\S]+)$/);
+  if (m) {
+    const rest = m[2]
+      .replace(/^только что$/i, 'just now')
+      .replace(/(?<![А-Яа-яЁё])сегодня(?![А-Яа-яЁё])/gi, 'today')
+      .replace(/(?<![А-Яа-яЁё])вчера(?![А-Яа-яЁё])/gi, 'yesterday')
+      .replace(/(\d+)\s*сек\s+назад(?![А-Яа-яЁё])/gi, '$1 sec ago')
+      .replace(/(\d+)\s*мин\s+назад(?![А-Яа-яЁё])/gi, '$1 min ago')
+      .replace(/(\d+)\s*ч\s+назад(?![А-Яа-яЁё])/gi, '$1 hr ago')
+      .replace(/(\d+)\s*дн?\s+назад(?![А-Яа-яЁё])/gi, '$1 d ago')
+      .replace(/\s+в\s+/g, ' at ');
+    return `${m[1]} · last seen ${rest}`;
+  }
+
+  m = trimmed.match(/^(.+?)\s*·\s*в сети$/);
+  if (m) return `${m[1]} · online`;
+
+  m = trimmed.match(/^(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+(\d{4}))?$/i);
+  if (m) {
+    const months = {
+      'января': 'January', 'февраля': 'February', 'марта': 'March', 'апреля': 'April',
+      'мая': 'May', 'июня': 'June', 'июля': 'July', 'августа': 'August',
+      'сентября': 'September', 'октября': 'October', 'ноября': 'November', 'декабря': 'December',
+    };
+    const month = months[m[2].toLowerCase()];
+    if (month) return m[3] ? `${month} ${m[1]}, ${m[3]}` : `${month} ${m[1]}`;
+  }
+
   m = trimmed.match(/^Точно\s+(.+)\?$/);
   if (m) {
     const verb = RU_TO_EN[m[1]] || m[1];
@@ -211,7 +260,11 @@ function shouldSkipElement(el) {
   if (el.closest('.chat-item-sub') && !el.classList?.contains('chat-draft-hint')) {
     return true;
   }
-  if (tag === 'OPTION' && el.value) return true;
+  if (tag === 'OPTION' && el.value) {
+    const t = (el.textContent || '').trim();
+    const orig = el.firstChild && origTextMap.has(el.firstChild) ? (origTextMap.get(el.firstChild) || '').trim() : t;
+    return !Object.prototype.hasOwnProperty.call(RU_TO_EN, orig);
+  }
   if (el.id === 'chatHeaderTitle' || el.id === 'infoRailTitle') {
     const t = (el.textContent || '').trim();
     return t !== 'Выберите чат' && t !== 'Чат' && t !== 'Select a chat' && t !== 'Chat';
@@ -225,23 +278,26 @@ function shouldSkipElement(el) {
 
 function translateTextNode(node, lang) {
   const parent = node.parentElement;
-  if (!parent || shouldSkipElement(parent)) return;
-  if (lang === 'en') {
-    const current = node.nodeValue || '';
-    if (!HAS_CYRILLIC.test(current)) return;
-    if (!origTextMap.has(node) || current !== lastTranslatedTextMap.get(node)) {
-      origTextMap.set(node, current);
+  if (!parent) return;
+  if (lang !== 'en') {
+    if (origTextMap.has(node)) {
+      const original = origTextMap.get(node);
+      if (node.nodeValue !== original) node.nodeValue = original;
+      origTextMap.delete(node);
+      lastTranslatedTextMap.delete(node);
     }
-    const source = origTextMap.get(node);
-    const next = translatePhrase(source, 'en');
-    lastTranslatedTextMap.set(node, next);
-    if (next !== current) node.nodeValue = next;
-  } else if (origTextMap.has(node)) {
-    const original = origTextMap.get(node);
-    if (node.nodeValue !== original) node.nodeValue = original;
-    origTextMap.delete(node);
-    lastTranslatedTextMap.delete(node);
+    return;
   }
+  if (shouldSkipElement(parent)) return;
+  const current = node.nodeValue || '';
+  if (!HAS_CYRILLIC.test(current)) return;
+  if (!origTextMap.has(node) || current !== lastTranslatedTextMap.get(node)) {
+    origTextMap.set(node, current);
+  }
+  const source = origTextMap.get(node);
+  const next = translatePhrase(source, 'en');
+  lastTranslatedTextMap.set(node, next);
+  if (next !== current) node.nodeValue = next;
 }
 
 function translateAttributes(el, lang) {

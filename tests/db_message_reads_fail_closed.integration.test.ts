@@ -233,6 +233,57 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     );
   });
 
+  it('does not expose GraphQL chat history or chat listings after membership revocation', async () => {
+    const marker = `graphql-revocation-race-${randomUUID()}`;
+    const inserted = await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, msg_type) VALUES ($1, $2, $3, \'text\') RETURNING id',
+      [chatId, userId, marker]
+    );
+    postedMessageIds.push(Number(inserted.rows[0].id));
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const graphqlHistory = fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: `query { messages(chatId: ${chatId}, limit: 50) { id body } }`,
+      }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    await waitForLockWait('chat-member-read-acl-lock');
+    await lockClient.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [chatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const historyResult = await graphqlHistory;
+    assert.equal(historyResult.status, 400, JSON.stringify(historyResult.json));
+    assert.ok(historyResult.json.errors?.some((error: any) =>
+      String(error.message).includes('Доступ запрещен')));
+    assert.equal(JSON.stringify(historyResult.json).includes(marker), false);
+
+    const graphqlChats = fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'query { chats { id title } }' }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    const chatsResult = await graphqlChats;
+    assert.equal(chatsResult.status, 200, JSON.stringify(chatsResult.json));
+    assert.equal(chatsResult.json.data?.chats?.some((chat: any) => chat.id === chatId), false);
+
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
   it('does not expose chat tasks when membership revocation races with task listing', async () => {
     const marker = `task-revocation-race-${randomUUID()}`;
     await pool.query(

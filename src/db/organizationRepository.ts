@@ -737,7 +737,10 @@ export async function getOrganizationViewerDataFromPostgres(
     }
     const isSystemAdmin = user.rows[0].role === 'admin';
     const membership = await client.query(
-      'SELECT role FROM public.organization_members WHERE organization_id = $1 AND user_id = $2 FOR SHARE',
+      `SELECT role FROM public.organization_members
+       WHERE organization_id = $1 AND user_id = $2
+       /* org-view-member-acl-lock */
+       FOR SHARE`,
       [organizationId, viewerId]
     );
     if (!isSystemAdmin && !membership.rows[0]) {

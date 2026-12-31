@@ -1089,4 +1089,47 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
       await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
     }
   });
+
+  it('denies organization detail reads when membership revocation races with the snapshot', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const owner = await registerUser(`org_owner_${suffix}`);
+    const member = await registerUser(`org_member_${suffix}`);
+    const userIds = [owner.userId, member.userId];
+    let organizationId = 0;
+    try {
+      const created = await request('POST', '/orgs', {
+        token: owner.token,
+        body: { name: `ACL org ${suffix}`, slug: `orgacl-${suffix}` },
+      });
+      assert.equal(created.status, 200, JSON.stringify(created.json));
+      organizationId = Number(created.json.organization.id);
+
+      const added = await request('POST', `/orgs/${organizationId}/members`, {
+        token: owner.token,
+        body: { user_id: member.userId, role: 'member' },
+      });
+      assert.equal(added.status, 200, JSON.stringify(added.json));
+
+      const lockClient = await pool.connect();
+      await lockClient.query('BEGIN');
+      await lockClient.query(
+        'SELECT role FROM public.organization_members WHERE organization_id = $1 AND user_id = $2 FOR UPDATE',
+        [organizationId, member.userId]
+      );
+      const detail = request('GET', `/orgs/${organizationId}`, { token: member.token });
+      await waitForLockWait('org-view-member-acl-lock');
+      await lockClient.query(
+        'DELETE FROM public.organization_members WHERE organization_id = $1 AND user_id = $2',
+        [organizationId, member.userId]
+      );
+      await lockClient.query('COMMIT');
+      lockClient.release();
+
+      const revokedDetail = await detail;
+      assert.equal(revokedDetail.status, 403, JSON.stringify(revokedDetail.json));
+    } finally {
+      if (organizationId > 0) await pool.query('DELETE FROM public.organizations WHERE id = $1', [organizationId]);
+      await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
+    }
+  });
 });

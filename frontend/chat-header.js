@@ -211,6 +211,7 @@ export function createChatController({
       }
     }
     state.currentChatId = chatId;
+    state.currentChatInfo = null;
     state.oldestLoadedId = null;
     state.hasMoreOlder = false;
     state.loadedMessages = [];
@@ -493,7 +494,8 @@ export function createChatController({
     });
     bindChatSearchEvents({ state, dom, api, actions, showToast });
     dom.membersBtn.addEventListener('click', () => {
-      if (!state.currentChatId) return;
+      if (!state.currentChatId || !state.currentChatInfo) return;
+      if (state.currentChatInfo.id != null && Number(state.currentChatInfo.id) !== Number(state.currentChatId)) return;
       void openMembersModal({
         currentChatId: state.currentChatId,
         currentChatInfo: state.currentChatInfo,
@@ -507,6 +509,8 @@ export function createChatController({
       });
     });
     dom.chatSettingsBtn.addEventListener('click', () => {
+      if (!state.currentChatId || !state.currentChatInfo) return;
+      if (state.currentChatInfo.id != null && Number(state.currentChatInfo.id) !== Number(state.currentChatId)) return;
       openChatSettingsModal({
         currentChatId: state.currentChatId,
         currentChatInfo: state.currentChatInfo,

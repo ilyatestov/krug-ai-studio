@@ -211,6 +211,94 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^(.+?)\s*·\s*в сети$/);
   if (m) return `${m[1]} · online`;
 
+  m = trimmed.match(/^(Медиа|Файлы|Голосовые|Ссылки|Опросы)\s*\((\d+)\)$/);
+  if (m) return `${RU_TO_EN[m[1]] || m[1]} (${m[2]})`;
+
+  m = trimmed.match(/^(\d+)\s+(?:чат|чата|чатов)\s*·\s*(\d+)\s+(?:участник|участника|участников)$/);
+  if (m) {
+    const chats = Number(m[1]) === 1 ? 'chat' : 'chats';
+    const members = Number(m[2]) === 1 ? 'member' : 'members';
+    return `${m[1]} ${chats} · ${m[2]} ${members}`;
+  }
+
+  m = trimmed.match(/^Цвет\s+(#[0-9a-fA-F]{3,8})$/);
+  if (m) return `Color ${m[1]}`;
+
+  m = trimmed.match(/^Код:\s*(.+)$/);
+  if (m) return `Code: ${m[1]}`;
+
+  m = trimmed.match(/^Чаты\s*\((\d+)\)$/);
+  if (m) return `Chats (${m[1]})`;
+
+  m = trimmed.match(/^(.+?)\s*\((владелец|админ|модератор|участник)\)$/);
+  if (m) return `${m[1]} (${RU_TO_EN[m[2]] || m[2]})`;
+
+  m = trimmed.match(/^Материалы:\s*([\s\S]+)$/);
+  if (m) return `Files & media: ${m[1]}`;
+
+  m = trimmed.match(/^История\s*\(v(\d+)\)$/);
+  if (m) return `History (v${m[1]})`;
+
+  m = trimmed.match(/^Версия\s+(\d+)\s*·\s*Обновил\(а\):\s*(.+?)\s*·\s*(.+)$/);
+  if (m) return `Version ${m[1]} · Updated by: ${m[2]} · ${m[3]}`;
+
+  m = trimmed.match(/^Вариант ответа\s+(\d+)$/);
+  if (m) return `Option ${m[1]}`;
+
+  m = trimmed.match(/^Очередь\s*\((\d+)\)$/);
+  if (m) return `Queue (${m[1]})`;
+
+  m = trimmed.match(/^Чат:\s*([\s\S]+)$/);
+  if (m) return `Chat: ${m[1]}`;
+
+  m = trimmed.match(/^Отправка:\s*([\s\S]+)$/);
+  if (m) return `Scheduled for: ${m[1]}`;
+
+  m = trimmed.match(/^(Группа|Тема|Личный|Канал|Тематический чат|Групповой чат)\s*·\s*участников:\s*(\d+)$/);
+  if (m) return `${RU_TO_EN[m[1]] || m[1]} · members: ${m[2]}`;
+
+  m = trimmed.match(/^Голосовое\s*\(([^)]+)\)$/);
+  if (m) return `Voice (${m[1]})`;
+
+  m = trimmed.match(/^Закрепленные сообщения\s*\((\d+)\)$/);
+  if (m) return `Pinned messages (${m[1]})`;
+
+  m = trimmed.match(/^Прочитали\s*\((\d+)\)$/);
+  if (m) return `Read by (${m[1]})`;
+
+  m = trimmed.match(/^Скачать\s+([\s\S]+)$/);
+  if (m) return `Download ${m[1] === 'файл' ? 'file' : m[1]}`;
+
+  m = trimmed.match(/^Исполнитель задачи:\s*([\s\S]+)$/);
+  if (m) return `Task assignee: ${m[1]}`;
+
+  m = trimmed.match(/^Отметить задачу:\s*([\s\S]+)$/);
+  if (m) return `Toggle task: ${m[1]}`;
+
+  m = trimmed.match(/^Телефон:\s*(.+)$/);
+  if (m) return `Phone: ${m[1]}`;
+
+  m = trimmed.match(/^(Пользователи|Вебхуки)\s*\((\d+)\)$/);
+  if (m) return `${m[1] === 'Пользователи' ? 'Users' : 'Webhooks'} (${m[2]})`;
+
+  m = trimmed.match(/^Роль пользователя\s+(.+)$/);
+  if (m) return `Role for ${m[1]}`;
+
+  m = trimmed.match(/^Удалить вебхук\s+(.+)$/);
+  if (m) return `Delete webhook ${m[1]}`;
+
+  m = trimmed.match(/^Сводка обсуждений(?:\s*·\s*([\s\S]+))?$/);
+  if (m) return m[1] ? `Discussion summary · ${m[1]}` : 'Discussion summary';
+  if ((m = trimmed.match(/^Удалено сообщений:\s*(\d+)$/))) return `Deleted messages: ${m[1]}`;
+  if ((m = trimmed.match(/^Открыть тред:\s*(\d+)\s*(?:ответ|ответа|ответов)$/))) {
+    return `Open thread: ${m[1]} ${Number(m[1]) === 1 ? 'reply' : 'replies'}`;
+  }
+  if ((m = trimmed.match(/^Ответ на:\s*([\s\S]*)$/))) return `Reply to: ${m[1]}`;
+  if ((m = trimmed.match(/^Реакция\s+(.+)$/))) return `React ${m[1]}`;
+  if ((m = trimmed.match(/^К последним сообщениям\s*\(скрыто:\s*(\d+)\)$/))) return `Jump to latest messages (hidden: ${m[1]})`;
+  if ((m = trimmed.match(/^Отправка отложенных сообщений\s*\((\d+)\)\u2026$/))) return `Sending queued messages (${m[1]})…`;
+  if ((m = trimmed.match(/^Проголосовало:\s*(\d+)$/))) return `Votes: ${m[1]}`;
+
   m = trimmed.match(/^(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+(\d{4}))?$/i);
   if (m) {
     const months = {
@@ -257,7 +345,7 @@ function shouldSkipElement(el) {
   if (el.closest('.msg-body, .msg-sender, .reply-quote, .chat-item-name, .chat-item-sender')) {
     return true;
   }
-  if (el.closest('.chat-item-sub') && !el.classList?.contains('chat-draft-hint')) {
+  if (el.closest('.chat-item-sub') && !el.classList?.contains('chat-draft-hint') && !el.classList?.contains('chat-member-hint')) {
     return true;
   }
   if (tag === 'OPTION' && el.value) {

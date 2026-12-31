@@ -379,4 +379,6 @@ export const CORE_RU_TO_EN = {
   'Сессия завершена': 'Session revoked',
   'Собеседник': 'Contact',
   'Отменить загрузку': 'Cancel upload',
+  'Вы': 'You',
+  'Вы · без звука': 'You · muted',
 };

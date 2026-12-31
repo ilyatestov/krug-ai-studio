@@ -5142,6 +5142,63 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.match(swSrc, /const CACHE_NAME = 'krug-shell-v55';/);
   });
 
+  it('Stage 39: selectChat clears stale currentChatInfo, guards settings/members modals, and wraps member counts in .chat-member-hint', async () => {
+    const hdrSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'chat-header.js'), 'utf8');
+    assert.ok(hdrSrc.includes('state.currentChatId = chatId;\n    state.currentChatInfo = null;'), 'selectChat must clear stale currentChatInfo immediately');
+    assert.ok(hdrSrc.includes('Number(state.currentChatInfo.id) !== Number(state.currentChatId)'), 'settings/members buttons must ignore mismatched currentChatInfo');
+
+    const { createChatController } = await import('../frontend/chat-header.js');
+    const st: { currentUser: unknown; currentChatId: number | null; currentChatInfo: { id: number; title: string } | null; chats: unknown[]; selectedMsgIds: Set<number> } = {
+      currentUser: { id: 1 },
+      currentChatId: 10,
+      currentChatInfo: { id: 10, title: 'Old chat' },
+      chats: [],
+      selectedMsgIds: new Set(),
+    };
+    let resolveChat!: (v: unknown) => void;
+    const chatCtrl = createChatController({
+      state: st,
+      dom: {
+        mainEl: { classList: { remove() {}, add() {} } },
+        appEl: { classList: { add() {} } },
+        mobileBackBtn: { classList: { add() {} } },
+        chatHeaderTitle: { textContent: '' },
+        chatHeaderMeta: { textContent: '' },
+        chatHeaderAvatar: { classList: { remove() {}, add() {} }, textContent: '', style: {}, innerHTML: '' },
+        msgInput: { value: '' },
+        pinnedBanner: { style: {}, classList: { add() {}, remove() {}, toggle() {} } },
+        pinnedJumpBtn: { textContent: '', dataset: {} },
+        unpinBtn: { classList: { add() {}, remove() {}, toggle() {} } },
+      },
+      api: () => new Promise((r) => { resolveChat = r; }),
+      media: { fetchAvatarUrl: async () => null },
+      formatTime: () => '',
+      localizeChatKind: (k: string) => k,
+      actions: {
+        syncSelectionUi() {},
+        closeEmojiPicker() {},
+        hideMentionPopup() {},
+        autoResizeComposer() {},
+        renderChatList() {},
+        updateComposerWriteAccess() {},
+        loadMessages: async () => {},
+      },
+      openModal: () => {},
+      closeModal: () => {},
+      showToast: () => {},
+    });
+    const pending = chatCtrl.selectChat(20);
+    assert.equal(st.currentChatId, 20);
+    assert.equal(st.currentChatInfo, null, 'previous chatInfo must be cleared while new chat loads');
+    resolveChat({ id: 20, kind: 'group', title: 'New chat', members: [] });
+    await pending;
+
+    const listSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'chat-list.js'), 'utf8');
+    assert.ok(listSrc.includes("metaSpan.className = 'chat-member-hint';"), 'fallback member count must use .chat-member-hint');
+    const i18nSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'i18n.js'), 'utf8');
+    assert.ok(i18nSrc.includes("!el.classList?.contains('chat-member-hint')"), 'i18n must allow .chat-member-hint inside .chat-item-sub');
+  });
+
 });
 
 

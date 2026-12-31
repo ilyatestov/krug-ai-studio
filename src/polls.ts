@@ -101,8 +101,7 @@ export function parsePollCreatePayload(rawBody: unknown): ParsedPollPayload {
 export interface PollRouterDeps {
   requireUser: (req: AuthenticatedRequest, res: Response, next: () => void) => void;
   ensureChatMember: (chatId: number, userId: number, res: Response) => boolean | Promise<boolean>;
-  getChatRole: (chatId: number, userId: number) => string | null;
-  isSystemAdmin: (userId: number) => boolean;
+  ensureChatAdmin: (chatId: number, userId: number, res: Response) => boolean | Promise<boolean>;
   invalidateChatCache: (chatId: number) => void;
   createPollMessage: (params: {
     chatId: number;
@@ -236,12 +235,7 @@ export function createPollRouter(deps: PollRouterDeps): Router {
       return;
     }
 
-    const role = deps.getChatRole(chatId, userId);
-    const canClose = poll.creator_id === userId || role === 'owner' || role === 'admin' || deps.isSystemAdmin(userId);
-    if (!canClose) {
-      res.status(403).json({ detail: 'Недостаточно прав для закрытия опроса' });
-      return;
-    }
+    if (poll.creator_id !== userId && !(await deps.ensureChatAdmin(chatId, userId, res))) return;
 
     try {
       if (!poll.is_closed) {

@@ -10,6 +10,7 @@ import {
   ensureSendersLoadedFromDb,
   fetchFilesByIdsFromDb,
   fetchMessageByIdFromDb,
+  isChatAdminFromDb,
   isDbPersistenceActive,
   markMessagesReadTx,
   queryChatMessagesFromDb,
@@ -41,6 +42,7 @@ import {
   ChatActionError,
   createChatMessage,
   enrichMessage,
+  ensureChatAdminAsync,
   ensureChatMemberAsync,
   getChatPinnedIds,
   getChatRole,
@@ -266,8 +268,18 @@ messageRouter.post('/:chat_id/messages/bulk-delete', requireUser, async (req: Au
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
 
   const ids: number[] = Array.isArray(req.body?.message_ids) ? req.body.message_ids.map(Number) : [];
-  const role = getChatRole(chatId, userId);
-  const canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  let canForce = false;
+  if (areAuthoritativePostgresReadsEnabled()) {
+    try {
+      canForce = (await isChatAdminFromDb(chatId, userId)) === true;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить права на удаление сообщений' });
+      return;
+    }
+  } else {
+    const role = getChatRole(chatId, userId);
+    canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  }
   const targetMessages: MessageRecord[] = [];
   const deletedIds = new Set<number>();
 
@@ -482,8 +494,18 @@ messageRouter.delete('/:chat_id/messages/:message_id', requireUser, async (req: 
   if (!msg && isDbPersistenceActive()) {
     msg = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
   }
-  const role = getChatRole(chatId, userId);
-  const canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId) || canModerateMessages(userId);
+  let canForce = canModerateMessages(userId);
+  if (areAuthoritativePostgresReadsEnabled()) {
+    try {
+      canForce = canForce || (await isChatAdminFromDb(chatId, userId)) === true;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить права на удаление сообщения' });
+      return;
+    }
+  } else {
+    const role = getChatRole(chatId, userId);
+    canForce = canForce || role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  }
   if (!msg || msg.chat_id !== chatId || (!canForce && msg.sender_id !== userId)) {
     res.status(404).json({ detail: 'Сообщение не найдено или нет прав на удаление' });
     return;
@@ -753,8 +775,7 @@ messageRouter.use(
   createPollRouter({
     requireUser,
     ensureChatMember: ensureChatMemberAsync,
-    getChatRole,
-    isSystemAdmin,
+    ensureChatAdmin: ensureChatAdminAsync,
     invalidateChatCache,
     createPollMessage: ({ chatId, userId, question, options, allowsMultiple }) =>
       createChatMessage({

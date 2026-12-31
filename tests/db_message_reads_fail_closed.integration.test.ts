@@ -284,6 +284,56 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     );
   });
 
+  it('does not use a stale owner role for bulk message deletion after demotion', async () => {
+    const secondUser = await pool.query(
+      'INSERT INTO public.users (username, password_hash, salt) VALUES ($1, $2, $3) RETURNING id',
+      [`bulk_demote_${randomUUID().replace(/-/g, '').slice(0, 12)}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    const secondUserId = Number(secondUser.rows[0].id);
+    createdUserIds.push(secondUserId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member')",
+      [chatId, secondUserId]
+    );
+    const inserted = await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, msg_type) VALUES ($1, $2, $3, \'text\') RETURNING id',
+      [chatId, secondUserId, `bulk-demotion-race-${randomUUID()}`]
+    );
+    const insertedId = Number(inserted.rows[0].id);
+    postedMessageIds.push(insertedId);
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT role FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const deleteResponse = fetch(`${baseUrl}/chats/${chatId}/messages/bulk-delete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_ids: [insertedId] }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    await waitForLockWait('chat-access-member-acl-lock');
+    await lockClient.query(
+      "UPDATE public.chat_members SET role = 'member' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const demotedResult = await deleteResponse;
+    assert.equal(demotedResult.status, 200, JSON.stringify(demotedResult.json));
+    assert.equal(demotedResult.json.deleted, 0);
+    const kept = await pool.query('SELECT id, is_deleted FROM public.messages WHERE id = $1', [insertedId]);
+    assert.equal(Number(kept.rows[0]?.is_deleted), 0);
+
+    await pool.query(
+      "UPDATE public.chat_members SET role = 'owner' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+  });
+
   it('does not expose chat tasks when membership revocation races with task listing', async () => {
     const marker = `task-revocation-race-${randomUUID()}`;
     await pool.query(

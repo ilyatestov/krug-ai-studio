@@ -465,16 +465,35 @@ export async function isChatMemberFromDb(chatId: number, userId: number): Promis
 export async function isChatAdminFromDb(chatId: number, userId: number): Promise<boolean | null> {
   if (!useAuthoritativePostgresReads()) return null;
   try {
-    const [userRows, memberRows] = await Promise.all([
-      pgDb.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1),
-      pgDb.select({ role: chatMembers.role })
-        .from(chatMembers)
-        .where(and(eq(chatMembers.chatId, chatId), eq(chatMembers.userId, userId)))
-        .limit(1),
-    ]);
-    return userRows[0]?.role === 'admin' ||
-      memberRows[0]?.role === 'owner' ||
-      memberRows[0]?.role === 'admin';
+    return await pgDb.transaction(async (tx) => {
+      const actorResult = await tx.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        /* chat-admin-actor-acl-lock */
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as
+        | { role: string; is_active: number | boolean }
+        | undefined;
+      if (!actor || Number(actor.is_active) !== 1) return false;
+      if (actor.role === 'admin') return true;
+
+      const chatResult = await tx.execute(sql`
+        SELECT id FROM public.chats WHERE id = ${chatId} FOR SHARE
+      `);
+      if (!chatResult.rows?.length) return false;
+
+      const memberResult = await tx.execute(sql`
+        SELECT role
+        FROM public.chat_members
+        WHERE chat_id = ${chatId} AND user_id = ${userId}
+        /* chat-admin-member-acl-lock */
+        FOR SHARE
+      `);
+      const role = (memberResult.rows?.[0] as { role?: string } | undefined)?.role;
+      return role === 'owner' || role === 'admin';
+    });
   } catch (error) {
     throw fileAclFailure(error);
   }

@@ -224,4 +224,137 @@ describe('Frontend RU/EN i18n (Stage 14)', () => {
     assert.equal(inputAttrs.getAttribute('placeholder'), 'Поиск');
     assert.equal(inputAttrs.getAttribute('title'), 'Закрепить чат «Б»');
   });
+
+  it('translates feed dates, task progress/assignee, profile tooltips, and known static <option> labels safely (Stage 34)', async () => {
+    const { applyLanguage, translatePhrase } = await import('../frontend/i18n.js');
+
+    assert.equal(translatePhrase('Новые сообщения', 'en'), 'New messages');
+    assert.equal(translatePhrase('Показать ранние сообщения', 'en'), 'Show earlier messages');
+    assert.equal(translatePhrase('13 декабря', 'en'), 'December 13');
+    assert.equal(translatePhrase('5 января 2025', 'en'), 'January 5, 2025');
+    assert.equal(translatePhrase('Выполнено 0 из 3 (0%)', 'en'), 'Completed 0 of 3 (0%)');
+    assert.equal(translatePhrase('Исп.: alex_k', 'en'), 'Assignee: alex_k');
+    assert.equal(translatePhrase('Открыть профиль (alex_k)', 'en'), 'Open profile (alex_k)');
+    assert.equal(translatePhrase('Профиль: alex_k', 'en'), 'Profile: alex_k');
+    assert.equal(translatePhrase('Вставить 😀', 'en'), 'Insert 😀');
+    assert.equal(translatePhrase('К выполнению', 'en'), 'To do');
+    assert.equal(translatePhrase('Присоединиться', 'en'), 'Join');
+    assert.equal(translatePhrase('Активные сессии (3)', 'en'), 'Active sessions (3)');
+    assert.equal(translatePhrase('@alice · роль: member · 2FA: выкл', 'en'), '@alice · role: member · 2FA: off');
+    assert.equal(translatePhrase('@bob · роль: admin · 2FA: вкл', 'en'), '@bob · role: admin · 2FA: on');
+    assert.equal(translatePhrase('alice (member) · был(а) в сети 13.12 в 12:30', 'en'), 'alice (member) · last seen 13.12 at 12:30');
+    assert.equal(translatePhrase('alice (member) · был(а) в сети сегодня в 12:55', 'en'), 'alice (member) · last seen today at 12:55');
+    assert.equal(translatePhrase('alice (member) · был(а) в сети 26 мин назад', 'en'), 'alice (member) · last seen 26 min ago');
+    assert.equal(translatePhrase('alice (member) · был(а) в сети только что', 'en'), 'alice (member) · last seen just now');
+    assert.equal(translatePhrase('alice (member) · в сети', 'en'), 'alice (member) · online');
+    assert.equal(
+      translatePhrase('Создайте или выберите пространство для базы знаний', 'en'),
+      'Create or select a workspace for the knowledge base'
+    );
+    assert.equal(translatePhrase('+ Страница', 'en'), '+ Page');
+    assert.equal(translatePhrase('Медиа (0)', 'en'), 'Media (0)');
+    assert.equal(translatePhrase('Файлы (3)', 'en'), 'Files (3)');
+    assert.equal(translatePhrase('Голосовые (1)', 'en'), 'Voice (1)');
+    assert.equal(translatePhrase('Ссылки (2)', 'en'), 'Links (2)');
+    assert.equal(translatePhrase('0 чатов · 1 участник', 'en'), '0 chats · 1 member');
+    assert.equal(translatePhrase('1 чат · 2 участника', 'en'), '1 chat · 2 members');
+    assert.equal(translatePhrase('Цвет #2563eb', 'en'), 'Color #2563eb');
+    assert.equal(translatePhrase('Код: DwUwrYwI-flfz4GL', 'en'), 'Code: DwUwrYwI-flfz4GL');
+    assert.equal(translatePhrase('Чаты (0)', 'en'), 'Chats (0)');
+    assert.equal(translatePhrase('s37flw_89741 (владелец)', 'en'), 's37flw_89741 (owner)');
+    assert.equal(translatePhrase('Материалы: S37 Studio', 'en'), 'Files & media: S37 Studio');
+    assert.equal(translatePhrase('← Список', 'en'), '← List');
+    assert.equal(translatePhrase('История (v1)', 'en'), 'History (v1)');
+    assert.equal(
+      translatePhrase('Версия 1 · Обновил(а): s37flw_89741 · 04:03', 'en'),
+      'Version 1 · Updated by: s37flw_89741 · 04:03'
+    );
+    assert.equal(translatePhrase('+ Добавить вариант', 'en'), '+ Add option');
+    assert.equal(translatePhrase('Вариант ответа 1', 'en'), 'Option 1');
+    assert.equal(translatePhrase('+10 мин', 'en'), '+10 min');
+    assert.equal(translatePhrase('+1 час', 'en'), '+1 hr');
+    assert.equal(translatePhrase('Очередь (0)', 'en'), 'Queue (0)');
+    assert.equal(translatePhrase('← К странице', 'en'), '← Back to page');
+    assert.equal(translatePhrase('(Пустая страница)', 'en'), '(Empty page)');
+    assert.equal(translatePhrase('Чат: Общий', 'en'), 'Chat: Общий');
+    assert.equal(translatePhrase('Отправка: 31.12 09:00', 'en'), 'Scheduled for: 31.12 09:00');
+    assert.equal(translatePhrase('Групповой чат · участников: 5', 'en'), 'Group chat · members: 5');
+    assert.equal(translatePhrase('Голосовое (0:14)', 'en'), 'Voice (0:14)');
+    assert.equal(translatePhrase('Закрепленные сообщения (2)', 'en'), 'Pinned messages (2)');
+    assert.equal(translatePhrase('Прочитали (4)', 'en'), 'Read by (4)');
+    assert.equal(translatePhrase('Скачать файл', 'en'), 'Download file');
+    assert.equal(translatePhrase('Скачать spec.pdf', 'en'), 'Download spec.pdf');
+    assert.equal(translatePhrase('Исполнитель задачи: Релиз', 'en'), 'Task assignee: Релиз');
+    assert.equal(translatePhrase('Отметить задачу: Релиз', 'en'), 'Toggle task: Релиз');
+    assert.equal(translatePhrase('Телефон: +79991234567', 'en'), 'Phone: +79991234567');
+    assert.equal(translatePhrase('Пользователи (12)', 'en'), 'Users (12)');
+    assert.equal(translatePhrase('Вебхуки (3)', 'en'), 'Webhooks (3)');
+    assert.equal(translatePhrase('Роль пользователя alex_k', 'en'), 'Role for alex_k');
+    assert.equal(translatePhrase('Удалить вебхук message.created', 'en'), 'Delete webhook message.created');
+    assert.equal(translatePhrase('Сводка обсуждений · Общий', 'en'), 'Discussion summary · Общий');
+    assert.equal(translatePhrase('Вы', 'en'), 'You');
+    assert.equal(translatePhrase('Вы · без звука', 'en'), 'You · muted');
+    assert.equal(translatePhrase('Удалено сообщений: 3', 'en'), 'Deleted messages: 3');
+    assert.equal(translatePhrase('Открыть тред: 1 ответ', 'en'), 'Open thread: 1 reply');
+    assert.equal(translatePhrase('Открыть тред: 5 ответов', 'en'), 'Open thread: 5 replies');
+    assert.equal(translatePhrase('Ответ на: Привет', 'en'), 'Reply to: Привет');
+    assert.equal(translatePhrase('Реакция 🔥', 'en'), 'React 🔥');
+    assert.equal(translatePhrase('К последним сообщениям (скрыто: 12)', 'en'), 'Jump to latest messages (hidden: 12)');
+    assert.equal(translatePhrase('Отправка отложенных сообщений (2)…', 'en'), 'Sending queued messages (2)…');
+    assert.equal(translatePhrase('Проголосовало: 7', 'en'), 'Votes: 7');
+    assert.equal(translatePhrase('1 уч.', 'en'), '1 mbr.');
+    assert.equal(translatePhrase('Дизайн · 4 уч.', 'en'), 'Дизайн · 4 mbr.');
+
+    const attrs = (initial: Record<string, string>) => {
+      const m = new Map(Object.entries(initial));
+      return {
+        getAttribute: (k: string) => m.get(k) ?? null,
+        setAttribute: (k: string, v: string) => m.set(k, v),
+      };
+    };
+    const staticOptText: { nodeType: number; nodeValue: string; parentElement: unknown } = { nodeType: 3, nodeValue: 'Медиа', parentElement: null };
+    const staticOptEl = {
+      tagName: 'OPTION',
+      value: 'media',
+      firstChild: staticOptText,
+      get textContent() { return staticOptText.nodeValue; },
+      classList: { contains: () => false },
+      closest: () => null,
+      getAttribute: () => null,
+    };
+    staticOptText.parentElement = staticOptEl;
+
+    const userOptText: { nodeType: number; nodeValue: string; parentElement: unknown } = { nodeType: 3, nodeValue: 'Команда', parentElement: null };
+    const userOptEl = {
+      tagName: 'OPTION',
+      value: 'ws_1',
+      firstChild: userOptText,
+      get textContent() { return userOptText.nodeValue; },
+      classList: { contains: () => false },
+      closest: () => null,
+      getAttribute: () => null,
+    };
+    userOptText.parentElement = userOptEl;
+
+    const htmlEl = attrs({ lang: 'ru' });
+    const nodes = [staticOptText, userOptText];
+    const fakeDoc = {
+      documentElement: htmlEl,
+      title: 'Круг — чат',
+      body: { nodeType: 1, tagName: 'BODY', childNodes: [], getAttribute: () => null },
+      getElementById: () => null,
+      createTreeWalker: () => {
+        let i = 0;
+        return { nextNode: () => nodes[i++] ?? null };
+      },
+    };
+
+    applyLanguage('en', fakeDoc as unknown as Document);
+    assert.equal(staticOptText.nodeValue, 'Media', 'known static filter <option> must translate to EN');
+    assert.equal(userOptText.nodeValue, 'Команда', 'user-named <option> must never be translated');
+
+    applyLanguage('ru', fakeDoc as unknown as Document);
+    assert.equal(staticOptText.nodeValue, 'Медиа', 'known static filter <option> must restore to RU');
+    assert.equal(userOptText.nodeValue, 'Команда');
+  });
 });

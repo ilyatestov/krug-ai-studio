@@ -26,7 +26,9 @@ export function openNewChatModal({
     } finally {
       isOpeningNewChatModal = false;
     }
-    openModal('Новый чат', (body) => {
+    openModal('Новый чат', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack';
       const kindSel = document.createElement('select');
@@ -97,18 +99,12 @@ export function openNewChatModal({
         errP.textContent = '';
         createBtn.disabled = true;
         try {
-          const created = await api('/chats/', {
-            method: 'POST',
-            body: JSON.stringify({
-              kind: kindSel.value,
-              title,
-              topic: topicInput.value.trim() || undefined,
-              member_ids: Array.from(pickedIds),
-            }),
-          });
+          const created = await api('/chats/', { method: 'POST', body: JSON.stringify({ kind: kindSel.value, title, topic: topicInput.value.trim() || undefined, member_ids: Array.from(pickedIds) }) });
+          if (closed) return;
           closeModal();
           await onCreated(created.id);
         } catch (err) {
+          if (closed) return;
           errP.textContent = err.message;
           createBtn.disabled = false;
         }
@@ -147,7 +143,9 @@ export async function openMembersModal({
       api(`/chats/${currentChatId}/members`),
       api('/users'),
     ]);
-    openModal('Участники чата', (body) => {
+    openModal('Участники чата', (body, onCleanup) => {
+      let closed = false;
+      if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
       const stack = document.createElement('div');
       stack.className = 'stack';
       for (const m of members) {
@@ -177,11 +175,13 @@ export async function openMembersModal({
           wireInlineConfirm(rmBtn, 'Удалить', 'Точно удалить?', async () => {
             try {
               await api(`/chats/${currentChatId}/members/${m.user_id}`, { method: 'DELETE' });
+              if (closed) return true;
               closeModal();
               showToast('Участник удален');
               onChanged();
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось удалить участника');
               return false;
             }
@@ -212,14 +212,13 @@ export async function openMembersModal({
           if (addBtn.disabled) return;
           addBtn.disabled = true;
           try {
-            await api(`/chats/${currentChatId}/members`, {
-              method: 'POST',
-              body: JSON.stringify({ user_id: Number(sel.value) }),
-            });
+            await api(`/chats/${currentChatId}/members`, { method: 'POST', body: JSON.stringify({ user_id: Number(sel.value) }) });
+            if (closed) return;
             closeModal();
             showToast('Участник добавлен');
             onChanged();
           } catch (err) {
+            if (closed) return;
             showToast(err?.message || 'Не удалось добавить участника');
             addBtn.disabled = false;
           }
@@ -247,7 +246,9 @@ export function openChatSettingsModal({
   onTogglePinChat,
 }) {
   if (!currentChatInfo) return;
-  openModal('Настройки чата', (body) => {
+  openModal('Настройки чата', (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     const stack = document.createElement('div');
     stack.className = 'stack';
 
@@ -295,6 +296,7 @@ export function openChatSettingsModal({
         try {
           await api(`/chats/${currentChatId}/avatar`, { method: 'DELETE' });
           currentChatInfo.avatar_path = null;
+          if (closed) return true;
           applyAvatarElement(avPreview, null, currentChatInfo.title || `#${currentChatId}`, currentChatId, fetchAvatarUrl);
           removeAvBtn.classList.add('hidden');
           removeAvBtn.disabled = false;
@@ -303,6 +305,7 @@ export function openChatSettingsModal({
           onSaved();
           return true;
         } catch (err) {
+          if (closed) return false;
           showToast(err?.message || 'Не удалось удалить аватарку чата');
           return false;
         }
@@ -318,15 +321,17 @@ export function openChatSettingsModal({
           fd.append('avatar', file);
           const res = await api(`/chats/${currentChatId}/avatar`, { method: 'POST', body: fd });
           currentChatInfo.avatar_path = res.avatar_path;
+          if (closed) return;
           applyAvatarElement(avPreview, res.avatar_path, currentChatInfo.title || `#${currentChatId}`, currentChatId, fetchAvatarUrl);
           removeAvConfirm.reset();
           removeAvBtn.classList.remove('hidden');
           showToast('Аватарка чата обновлена');
           onSaved();
         } catch (err) {
+          if (closed) return;
           showToast(err?.message || 'Не удалось обновить аватарку чата');
         } finally {
-          uploadAvBtn.disabled = false;
+          if (!closed) uploadAvBtn.disabled = false;
         }
       });
 
@@ -363,13 +368,12 @@ export function openChatSettingsModal({
       }
       saveBtn.disabled = true;
       try {
-        await api(`/chats/${currentChatId}`, {
-          method: 'PUT',
-          body: JSON.stringify({ title: nextTitle, topic: topicInp.value.trim() }),
-        });
+        await api(`/chats/${currentChatId}`, { method: 'PUT', body: JSON.stringify({ title: nextTitle, topic: topicInp.value.trim() }) });
+        if (closed) return;
         closeModal();
         onSaved();
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Не удалось сохранить настройки чата');
         saveBtn.disabled = false;
       }
@@ -377,10 +381,7 @@ export function openChatSettingsModal({
     saveBtn.addEventListener('click', submitSettings);
     for (const inp of [titleInp, topicInp]) {
       inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          void submitSettings();
-        }
+        if (ev.key === 'Enter') { ev.preventDefault(); void submitSettings(); }
       });
     }
     const pinBtn = document.createElement('button');
@@ -388,16 +389,16 @@ export function openChatSettingsModal({
     pinBtn.className = 'secondary';
     pinBtn.textContent = currentChatInfo.is_pinned ? 'Открепить чат из верха списка' : 'Закрепить чат наверху';
     pinBtn.addEventListener('click', async () => {
-      if (pinBtn.disabled) return;
-      if (typeof onTogglePinChat === 'function') {
-        pinBtn.disabled = true;
-        try {
-          await onTogglePinChat(currentChatId);
-          closeModal();
-        } catch (err) {
-          showToast(err?.message || 'Не удалось обновить закрепление чата');
-          pinBtn.disabled = false;
-        }
+      if (pinBtn.disabled || typeof onTogglePinChat !== 'function') return;
+      pinBtn.disabled = true;
+      try {
+        await onTogglePinChat(currentChatId);
+        if (closed) return;
+        closeModal();
+      } catch (err) {
+        if (closed) return;
+        showToast(err?.message || 'Не удалось обновить закрепление чата');
+        pinBtn.disabled = false;
       }
     });
     const archBtn = document.createElement('button');
@@ -408,12 +409,12 @@ export function openChatSettingsModal({
       if (archBtn.disabled) return;
       archBtn.disabled = true;
       try {
-        await api(`/chats/${currentChatId}/${currentChatInfo.is_archived ? 'unarchive' : 'archive'}`, {
-          method: 'POST',
-        });
+        await api(`/chats/${currentChatId}/${currentChatInfo.is_archived ? 'unarchive' : 'archive'}`, { method: 'POST' });
+        if (closed) return;
         closeModal();
         onArchived();
       } catch (err) {
+        if (closed) return;
         showToast(err?.message || 'Не удалось обновить статус архива');
         archBtn.disabled = false;
       }
@@ -464,14 +465,13 @@ export function openChatSettingsModal({
           rotBtn.addEventListener('click', async () => {
             rotBtn.disabled = true;
             try {
-              const res = await api(`/chats/${currentChatId}/invite`, {
-                method: 'POST',
-                body: JSON.stringify({ rotate: true }),
-              });
+              const res = await api(`/chats/${currentChatId}/invite`, { method: 'POST', body: JSON.stringify({ rotate: true }) });
               currentChatInfo.invite_token = res.invite_token;
+              if (closed) return;
               renderInviteSection();
               showToast('Выпущена новая ссылка (старая отозвана)');
             } catch (err) {
+              if (closed) return;
               rotBtn.disabled = false;
               showToast(err?.message || 'Не удалось обновить ссылку');
             }
@@ -484,10 +484,12 @@ export function openChatSettingsModal({
             try {
               await api(`/chats/${currentChatId}/invite`, { method: 'DELETE' });
               currentChatInfo.invite_token = null;
+              if (closed) return true;
               renderInviteSection();
               showToast('Пригласительная ссылка отозвана');
               return true;
             } catch (err) {
+              if (closed) return false;
               showToast(err?.message || 'Не удалось отозвать ссылку');
               return false;
             }
@@ -506,14 +508,13 @@ export function openChatSettingsModal({
           genBtn.addEventListener('click', async () => {
             genBtn.disabled = true;
             try {
-              const res = await api(`/chats/${currentChatId}/invite`, {
-                method: 'POST',
-                body: JSON.stringify({}),
-              });
+              const res = await api(`/chats/${currentChatId}/invite`, { method: 'POST', body: JSON.stringify({}) });
               currentChatInfo.invite_token = res.invite_token;
+              if (closed) return;
               renderInviteSection();
               showToast('Ссылка-приглашение создана');
             } catch (err) {
+              if (closed) return;
               genBtn.disabled = false;
               showToast(err?.message || 'Не удалось создать ссылку');
             }

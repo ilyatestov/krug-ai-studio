@@ -141,8 +141,10 @@ export function createChatListRenderer({
           }
         }
       } else {
-        const metaText = `${c.topic ? c.topic + ' · ' : ''}${item.member_count || 1} уч.`;
-        sub.textContent = metaText;
+        const metaSpan = documentRef.createElement('span');
+        metaSpan.className = 'chat-member-hint';
+        metaSpan.textContent = `${c.topic ? c.topic + ' · ' : ''}${item.member_count || 1} уч.`;
+        sub.appendChild(metaSpan);
       }
 
       content.append(titleRow, sub);

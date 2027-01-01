@@ -286,7 +286,7 @@ export async function openChatTasksModal({
       listWrap.className = 'tasks-kanban';
       const todayIso = new Date().toISOString().slice(0, 10);
       const cols = [
-        { key: 'new', title: 'Новые', tone: 'dot-new', items: [] },
+        { key: 'new', title: 'К выполнению', tone: 'dot-new', items: [] },
         { key: 'progress', title: 'В работе', tone: 'dot-progress', items: [] },
         { key: 'done', title: 'Готово', tone: 'dot-done', items: [] },
       ];

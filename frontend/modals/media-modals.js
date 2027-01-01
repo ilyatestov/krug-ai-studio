@@ -439,7 +439,9 @@ export function openPinnedMessagesModal({
   onPinnedUpdated,
 }) {
   const items = Array.isArray(pinnedMessages) ? [...pinnedMessages] : [];
-  openModal(`Закрепленные сообщения (${items.length})`, (body) => {
+  openModal(`Закрепленные сообщения (${items.length})`, (body, onCleanup) => {
+    let closed = false;
+    if (typeof onCleanup === 'function') onCleanup(() => { closed = true; });
     if (items.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'card-item muted-text';
@@ -483,15 +485,14 @@ export function openPinnedMessagesModal({
         rmBtn.addEventListener('click', async () => {
           rmBtn.disabled = true;
           try {
-            const res = await api(`/chats/${chatId}/pin`, {
-              method: 'POST',
-              body: JSON.stringify({ message_id: p.id, action: 'unpin' }),
-            });
-            card.remove();
+            const res = await api(`/chats/${chatId}/pin`, { method: 'POST', body: JSON.stringify({ message_id: p.id, action: 'unpin' }) });
             if (typeof onPinnedUpdated === 'function') onPinnedUpdated(res);
+            if (closed) return;
+            card.remove();
             showToast('Сообщение откреплено');
             if ((res.pinned_messages || []).length === 0) closeModal();
           } catch (err) {
+            if (closed) return;
             rmBtn.disabled = false;
             showToast(err?.message || 'Не удалось открепить сообщение');
           }

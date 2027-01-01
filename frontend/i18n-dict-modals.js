@@ -555,4 +555,15 @@ export const MODALS_RU_TO_EN = {
   'Последние события аудита': 'Recent audit events',
   'Событий аудита пока нет': 'No audit events yet',
   'Серверные логи (последние)': 'Server logs (recent)',
+  // Stage 35 contextual fixes
+  'К выполнению': 'To do',
+  'Присоединиться': 'Join',
+  'Создайте или выберите пространство для базы знаний': 'Create or select a workspace for the knowledge base',
+  '+ Страница': '+ Page',
+  '← Список': '← List',
+  '+ Добавить вариант': '+ Add option',
+  '+10 мин': '+10 min',
+  '+1 час': '+1 hr',
+  '← К странице': '← Back to page',
+  '(Пустая страница)': '(Empty page)',
 };

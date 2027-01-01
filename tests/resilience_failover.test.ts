@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { createApp } from '../server.ts';
 import { cacheClear, initRedisClient, redis } from '../src/cache.ts';
-import { pool } from '../src/db/index.ts';
+import { attachPoolErrorHandlers, pool } from '../src/db/index.ts';
 import { RedisRespClient } from '../src/redis.ts';
 import { resetStore } from '../src/store.ts';
 import { getRecentTraces, resetTelemetryForTests } from '../src/telemetry.ts';
@@ -383,5 +384,48 @@ describe('Stage 1 Resilience, Failover & Load Verification', () => {
     assert.match(promText, /krug_http_request_duration_ms_p95 [0-9.]+/);
     assert.match(promText, /krug_http_request_duration_ms_p99 [0-9.]+/);
     assert.match(promText, /krug_http_errors_5xx_total 0/);
+  });
+
+  it('catches Connection terminated unexpectedly on checked-out PoolClients and cleans up listeners', () => {
+    const fakePool = new EventEmitter();
+    const fakeClient = new EventEmitter();
+    attachPoolErrorHandlers(fakePool);
+    // Calling twice must be idempotent
+    attachPoolErrorHandlers(fakePool);
+    assert.equal(fakePool.listenerCount('error'), 1);
+    assert.equal(fakePool.listenerCount('acquire'), 1);
+    assert.equal(fakePool.listenerCount('release'), 1);
+    assert.equal(fakePool.listenerCount('remove'), 1);
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      // Idle pool error is handled
+      fakePool.emit('error', new Error('Connection terminated unexpectedly'));
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /Idle SQL pool client closed transiently/i);
+
+      // Checked-out client disconnect must not throw uncaught EventEmitter error
+      fakePool.emit('acquire', fakeClient);
+      assert.equal(fakeClient.listenerCount('error'), 1);
+      fakeClient.emit('error', new Error('Connection terminated unexpectedly'));
+      assert.equal(warnings.length, 2);
+      assert.match(warnings[1], /Checked-out SQL pool client closed transiently/i);
+
+      // Release detaches active listener so there is no leak or double-logging on idle
+      fakePool.emit('release', undefined, fakeClient);
+      assert.equal(fakeClient.listenerCount('error'), 0);
+
+      // Remove also detaches active listener if client is dropped without release
+      fakePool.emit('acquire', fakeClient);
+      assert.equal(fakeClient.listenerCount('error'), 1);
+      fakePool.emit('remove', fakeClient);
+      assert.equal(fakeClient.listenerCount('error'), 0);
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });

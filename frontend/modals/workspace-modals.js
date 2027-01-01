@@ -211,7 +211,7 @@ export async function openWorkspacesModal({
       joinBtn.id = 'wsJoinSubmitBtn';
       joinBtn.type = 'submit';
       joinBtn.className = 'secondary';
-      joinBtn.textContent = 'Войти';
+      joinBtn.textContent = 'Присоединиться';
       joinForm.append(codeInput, joinBtn);
       joinForm.addEventListener('submit', async (e) => {
         e.preventDefault();

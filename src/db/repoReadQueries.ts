@@ -2,8 +2,58 @@ import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, like, lt, l
 import { db as pgDb } from './index.ts';
 import { mapChatRow, mapMessageRow, mergeMessageIntoMemDb, toIso } from './repoMappers.ts';
 import { DatabasePersistenceError, getCustomDbBackendForTests, isDbPersistenceActive, type DbMessagesQueryOptions, type DrizzleExecutor } from './repoTypes.ts';
-import { auditLog, chatMembers, chatTasks, chats, fileStorageGc, files, messages, pushSubscriptions, users } from './schema.ts';
-import type { AuditLogRecord, ChatMemberRecord, ChatRecord, FileRecord, MessageRecord } from '../store.ts';
+import { auditLog, chatMembers, chatTasks, chats, fileStorageGc, files, messages, pollVotes, polls, pushSubscriptions, users } from './schema.ts';
+import type { AuditLogRecord, ChatMemberRecord, ChatRecord, FileRecord, MessageRecord, PollRecord, PollVoteRecord } from '../store.ts';
+
+export async function fetchPollByIdFromDb(pollId: number): Promise<PollRecord | null | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    const rows = await pgDb.select().from(polls).where(eq(polls.id, pollId)).limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    let options: Array<{ id: number; text: string }> = [];
+    try {
+      const parsed = JSON.parse(row.optionsJson);
+      if (Array.isArray(parsed)) {
+        options = parsed
+          .map((option) => ({ id: Number(option?.id), text: String(option?.text || '') }))
+          .filter((option) => Number.isInteger(option.id) && option.id > 0);
+      }
+    } catch {
+      options = [];
+    }
+    return {
+      id: Number(row.id),
+      chat_id: Number(row.chatId),
+      message_id: Number(row.messageId),
+      creator_id: Number(row.creatorId),
+      question: String(row.question),
+      options,
+      allows_multiple: Boolean(row.allowsMultiple),
+      is_closed: Boolean(row.isClosed),
+      created_at: toIso(row.createdAt),
+      closed_at: row.closedAt ? toIso(row.closedAt) : null,
+    };
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось получить опрос из базы данных', 503, { cause: error });
+  }
+}
+
+export async function fetchPollVotesByUserFromDb(pollId: number, userId: number): Promise<PollVoteRecord[] | null | undefined> {
+  if (!useAuthoritativePostgresReads()) return undefined;
+  try {
+    const rows = await pgDb.select().from(pollVotes)
+      .where(and(eq(pollVotes.pollId, pollId), eq(pollVotes.userId, userId)));
+    return rows.map((row) => ({
+      poll_id: Number(row.pollId),
+      user_id: Number(row.userId),
+      option_id: Number(row.optionId),
+      created_at: toIso(row.createdAt),
+    }));
+  } catch (error) {
+    throw new DatabasePersistenceError('Не удалось получить голоса опроса из базы данных', 503, { cause: error });
+  }
+}
 
 
 function mapDbFileRow(row: typeof files.$inferSelect): FileRecord {

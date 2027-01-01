@@ -460,8 +460,70 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     );
     const revokedAdminMutation = await request('POST', `/chats/${chatId}/invite`, { token: member.token });
     assert.equal(revokedAdminMutation.status, 403, JSON.stringify(revokedAdminMutation.json));
+    const revokedE2eeAdminMutation = await request('POST', `/e2ee/chats/${chatId}/enable`, { token: member.token });
+    assert.equal(revokedE2eeAdminMutation.status, 403, JSON.stringify(revokedE2eeAdminMutation.json));
+    const memberDevice = await request('POST', '/e2ee/devices', {
+      token: member.token,
+      body: {
+        label: 'Removed member device',
+        public_jwk: { kty: 'EC', crv: 'P-256', x: 'A'.repeat(43), y: 'B'.repeat(43) },
+      },
+    });
+    assert.equal(memberDevice.status, 200, JSON.stringify(memberDevice.json));
+    const ownerDevice = await request('POST', '/e2ee/devices', {
+      token: owner.token,
+      body: {
+        label: 'Owner device',
+        public_jwk: { kty: 'EC', crv: 'P-256', x: 'C'.repeat(43), y: 'D'.repeat(43) },
+      },
+    });
+    assert.equal(ownerDevice.status, 200, JSON.stringify(ownerDevice.json));
+    const e2eeEnabled = await request('POST', `/e2ee/chats/${chatId}/enable`, { token: owner.token });
+    assert.equal(e2eeEnabled.status, 200, JSON.stringify(e2eeEnabled.json));
+
+    const memberPoll = await request('POST', `/chats/${chatId}/polls`, {
+      token: member.token,
+      body: { question: `Membership race ${randomUUID()}`, options: ['Yes', 'No'] },
+    });
+    assert.equal(memberPoll.status, 200, JSON.stringify(memberPoll.json));
+    const pollCloseLockClient = await pool.connect();
+    try {
+      await pollCloseLockClient.query('BEGIN');
+      await pollCloseLockClient.query('SELECT id FROM public.polls WHERE id = $1 FOR UPDATE', [memberPoll.json.poll.id]);
+      const closePoll = request('POST', `/chats/${chatId}/polls/${memberPoll.json.poll.id}/close`, { token: member.token });
+      await waitForLockWait('SELECT id FROM public.polls WHERE id', 1);
+      await pollCloseLockClient.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, member.userId]
+      );
+      await pollCloseLockClient.query('COMMIT');
+      const closed = await closePoll;
+      assert.equal(closed.status, 403, JSON.stringify(closed.json));
+    } finally {
+      await pollCloseLockClient.query('ROLLBACK').catch(() => {});
+      pollCloseLockClient.release();
+    }
 
     await pool.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, member.userId]);
+
+    const currentE2eeKeys = await request('GET', `/e2ee/chats/${chatId}/keys`, { token: owner.token });
+    assert.equal(currentE2eeKeys.status, 200, JSON.stringify(currentE2eeKeys.json));
+    assert.equal(currentE2eeKeys.json.participants.some((participant: any) => participant.user_id === member.userId), false);
+    const staleEnvelope = await request('PUT', `/e2ee/chats/${chatId}/key-envelopes`, {
+      token: owner.token,
+      body: {
+        from_device_id: ownerDevice.json.device.id,
+        envelopes: [{
+          to_user_id: member.userId,
+          to_device_id: memberDevice.json.device.id,
+          ephemeral_pub_jwk: { kty: 'EC', crv: 'P-256', x: 'E'.repeat(43), y: 'F'.repeat(43) },
+          iv: 'G'.repeat(16),
+          ct: 'H'.repeat(32),
+        }],
+      },
+    });
+    assert.equal(staleEnvelope.status, 200, JSON.stringify(staleEnvelope.json));
+    assert.equal(staleEnvelope.json.stored, 0);
 
     // HTTP chat routes must not trust a stale positive membership cache after revocation.
     const revokedHttpRead = await request('GET', `/chats/${chatId}/messages`, { token: member.token });

@@ -74,6 +74,7 @@ export interface DbTxContext {
   deleteSessionByHash(tokenHashStr: string): Promise<void>;
   deleteSessionsByUserId(userId: number): Promise<void>;
   findChatById(chatId: number): Promise<ChatRecord | null>;
+  findPollById?(pollId: number): Promise<PollRecord | null>;
   getChatPostAccessForShare?(chatId: number, userId: number): Promise<{
     isActiveUser: boolean;
     isSystemAdmin: boolean;
@@ -103,6 +104,9 @@ export interface DbTxContext {
   syncReaction(messageId: number, userId: number, emoji: string, added: boolean): Promise<void>;
   upsertPoll(poll: PollRecord): Promise<void>;
   replacePollVotes(pollId: number, userId: number, votes: PollVoteRecord[]): Promise<void>;
+  togglePollVote(pollId: number, userId: number, optionId: number): Promise<number[]>;
+  ensureChatAdminOrDirectMemberForE2ee(chatId: number, userId: number): Promise<void>;
+  isChatE2eeEnabled(chatId: number): Promise<boolean>;
   insertFileWithinQuota?(
     file: FileRecord,
     storageKey: string | null,

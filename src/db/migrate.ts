@@ -425,6 +425,14 @@ const MIGRATIONS: MigrationDef[] = [
       await db.execute(sql.raw('CREATE INDEX IF NOT EXISTS wiki_revisions_page_created_idx ON public.wiki_revisions (page_id, created_at, id)'));
     },
   },
+  {
+    version: '0017_chat_e2ee_enabled',
+    description: 'Persist chat E2EE enablement in PostgreSQL',
+    checkExists: () => columnExists('chats', 'e2ee_enabled'),
+    up: async () => {
+      await db.execute(sql.raw('ALTER TABLE public.chats ADD COLUMN IF NOT EXISTS e2ee_enabled integer NOT NULL DEFAULT 0'));
+    },
+  },
 
 ];
 

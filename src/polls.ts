@@ -1,7 +1,15 @@
 import { Router, type Response } from 'express';
 import { getClientIp, sanitizeText, type AuthenticatedRequest } from './auth.ts';
 import { schedulePersistenceFlush } from './backup.ts';
-import { closePollTx, DatabasePersistenceError, votePollTx } from './db/repository.ts';
+import {
+  closePollTx,
+  DatabasePersistenceError,
+  fetchPollByIdFromDb,
+  fetchPollVotesByUserFromDb,
+  isDbPersistenceActive,
+  togglePollVoteTx,
+  votePollTx,
+} from './db/repository.ts';
 import { logAction } from './logging.ts';
 import {
   db,
@@ -152,7 +160,18 @@ export function createPollRouter(deps: PollRouterDeps): Router {
     const userId = req.userId!;
     if (!(await deps.ensureChatMember(chatId, userId, res))) return;
 
-    const poll = db.polls.get(pollId);
+    let poll = db.polls.get(pollId);
+    if (isDbPersistenceActive()) {
+      try {
+        poll = (await fetchPollByIdFromDb(pollId)) ?? undefined;
+      } catch (error) {
+        if (error instanceof DatabasePersistenceError) {
+          res.status(error.statusCode).json({ detail: error.message });
+          return;
+        }
+        throw error;
+      }
+    }
     if (!poll || poll.chat_id !== chatId) {
       res.status(404).json({ detail: 'Опрос не найден' });
       return;
@@ -163,9 +182,22 @@ export function createPollRouter(deps: PollRouterDeps): Router {
     }
 
     const validOptionIds = new Set(poll.options.map((o) => o.id));
-    const currentUserVotes = getPollUserVotes(pollId, userId).map((v) => v.option_id);
+    let currentUserVotes = getPollUserVotes(pollId, userId).map((v) => v.option_id);
+    if (isDbPersistenceActive()) {
+      try {
+        currentUserVotes = ((await fetchPollVotesByUserFromDb(pollId, userId)) ?? [])
+          .map((vote) => vote.option_id);
+      } catch (error) {
+        if (error instanceof DatabasePersistenceError) {
+          res.status(error.statusCode).json({ detail: error.message });
+          return;
+        }
+        throw error;
+      }
+    }
 
     let nextOptionIds: number[] = [];
+    let toggledOptionId: number | null = null;
     if (Array.isArray(req.body?.option_ids)) {
       const requested = req.body.option_ids.map(Number).filter((id: number) => Number.isInteger(id));
       for (const oid of requested) {
@@ -185,6 +217,7 @@ export function createPollRouter(deps: PollRouterDeps): Router {
         res.status(400).json({ detail: 'Укажите корректный option_id' });
         return;
       }
+      toggledOptionId = optionId;
       if (poll.allows_multiple) {
         const nextSet = new Set(currentUserVotes);
         if (nextSet.has(optionId)) nextSet.delete(optionId);
@@ -196,7 +229,11 @@ export function createPollRouter(deps: PollRouterDeps): Router {
     }
 
     try {
-      await votePollTx(pollId, userId, nextOptionIds, nowIso());
+      if (toggledOptionId !== null && isDbPersistenceActive()) {
+        nextOptionIds = await togglePollVoteTx(pollId, userId, toggledOptionId);
+      } else {
+        await votePollTx(pollId, userId, nextOptionIds, nowIso());
+      }
       deps.invalidateChatCache(chatId);
       schedulePersistenceFlush();
 
@@ -229,7 +266,18 @@ export function createPollRouter(deps: PollRouterDeps): Router {
     const userId = req.userId!;
     if (!(await deps.ensureChatMember(chatId, userId, res))) return;
 
-    const poll = db.polls.get(pollId);
+    let poll = db.polls.get(pollId);
+    if (isDbPersistenceActive()) {
+      try {
+        poll = (await fetchPollByIdFromDb(pollId)) ?? undefined;
+      } catch (error) {
+        if (error instanceof DatabasePersistenceError) {
+          res.status(error.statusCode).json({ detail: error.message });
+          return;
+        }
+        throw error;
+      }
+    }
     if (!poll || poll.chat_id !== chatId) {
       res.status(404).json({ detail: 'Опрос не найден' });
       return;
@@ -239,7 +287,7 @@ export function createPollRouter(deps: PollRouterDeps): Router {
 
     try {
       if (!poll.is_closed) {
-        await closePollTx(poll, nowIso());
+        await closePollTx(poll, userId, nowIso());
         deps.invalidateChatCache(chatId);
         schedulePersistenceFlush();
       }

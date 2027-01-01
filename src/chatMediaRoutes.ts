@@ -5,6 +5,7 @@ import { schedulePersistenceFlush } from './backup.ts';
 import {
   DatabasePersistenceError,
   fetchFileFromDb,
+  fetchMessageByIdFromDb,
   fetchUserByIdFromDb,
   isChatMemberOrAdminFromDb,
   isDbPersistenceActive,
@@ -114,7 +115,15 @@ chatMediaRouter.post('/:chat_id/pin', requireUser, async (req: AuthenticatedRequ
     return;
   }
 
-  const msg = db.messages.get(messageId);
+  let msg = db.messages.get(messageId);
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.chat_id !== chatId || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение для закрепления не найдено в этом чате' });
     return;

@@ -70,6 +70,7 @@ export const chats = pgTable('chats', {
   pinnedMessageIds: text('pinned_message_ids'),
   avatarPath: text('avatar_path'),
   inviteToken: text('invite_token'),
+  e2eeEnabled: integer('e2ee_enabled').notNull().default(0),
   createdBy: integer('created_by')
     .notNull()
     .references(() => users.id),

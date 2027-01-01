@@ -178,6 +178,38 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
       const rows = await exec.select().from(chats).where(eq(chats.id, chatId)).limit(1);
       return rows[0] ? mapChatRow(rows[0]) : null;
     },
+    async findPollById(pollId: number): Promise<PollRecord | null> {
+      const locked = await exec.execute(sql`
+        SELECT id FROM public.polls WHERE id = ${pollId} FOR UPDATE
+      `);
+      if (!locked.rows?.length) return null;
+      const rows = await exec.select().from(polls).where(eq(polls.id, pollId)).limit(1);
+      const row = rows[0];
+      if (!row) return null;
+      let options: Array<{ id: number; text: string }> = [];
+      try {
+        const parsed = JSON.parse(row.optionsJson);
+        if (Array.isArray(parsed)) {
+          options = parsed
+            .map((option) => ({ id: Number(option?.id), text: String(option?.text || '') }))
+            .filter((option) => Number.isInteger(option.id) && option.id > 0);
+        }
+      } catch {
+        options = [];
+      }
+      return {
+        id: Number(row.id),
+        chat_id: Number(row.chatId),
+        message_id: Number(row.messageId),
+        creator_id: Number(row.creatorId),
+        question: String(row.question),
+        options,
+        allows_multiple: Boolean(row.allowsMultiple),
+        is_closed: Boolean(row.isClosed),
+        created_at: new Date(row.createdAt).toISOString(),
+        closed_at: row.closedAt ? new Date(row.closedAt).toISOString() : null,
+      };
+    },
     async listChatMembers(chatId: number): Promise<ChatMemberRecord[]> {
       const rows = await exec.select().from(chatMembers).where(eq(chatMembers.chatId, chatId)).orderBy(asc(chatMembers.id));
       return rows.map(mapChatMemberRow);
@@ -393,6 +425,46 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
         });
     },
     async replacePollVotes(pollId: number, userId: number, votes: PollVoteRecord[]): Promise<void> {
+      const pollResult = await exec.execute(sql`
+        SELECT p.chat_id, p.is_closed
+        FROM public.polls p
+        WHERE p.id = ${pollId}
+        FOR UPDATE
+      `);
+      const pollRow = pollResult.rows?.[0] as { chat_id?: number; is_closed?: number | boolean } | undefined;
+      if (!pollRow) throw new DatabasePersistenceError('Опрос не найден', 404);
+      if (Number(pollRow.is_closed) === 1) {
+        throw new DatabasePersistenceError('Голосование в этом опросе уже закрыто', 400);
+      }
+      const chatId = Number(pollRow.chat_id);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      if (actor.role !== 'admin') {
+        const memberResult = await exec.execute(sql`
+          SELECT 1
+          FROM public.chat_members
+          WHERE chat_id = ${chatId} AND user_id = ${userId}
+          /* poll-vote-member-acl-lock */
+          FOR SHARE
+        `);
+        if (!memberResult.rows?.length) {
+          throw new DatabasePersistenceError('Доступ запрещен', 403);
+        }
+      }
+      await exec.execute(sql`
+        SELECT option_id
+        FROM public.poll_votes
+        WHERE poll_id = ${pollId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
       await exec.delete(pollVotes).where(and(eq(pollVotes.pollId, pollId), eq(pollVotes.userId, userId)));
       if (votes.length > 0) {
         await exec
@@ -704,6 +776,124 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
           }))
         )
         .onConflictDoNothing();
+    },
+    async togglePollVote(pollId: number, userId: number, optionId: number): Promise<number[]> {
+      const pollResult = await exec.execute(sql`
+        SELECT p.chat_id, p.is_closed, p.allows_multiple
+        FROM public.polls p
+        WHERE p.id = ${pollId}
+        FOR UPDATE
+      `);
+      const pollRow = pollResult.rows?.[0] as {
+        chat_id?: number;
+        is_closed?: number | boolean;
+        allows_multiple?: number | boolean;
+      } | undefined;
+      if (!pollRow) throw new DatabasePersistenceError('Опрос не найден', 404);
+      if (Number(pollRow.is_closed) === 1) {
+        throw new DatabasePersistenceError('Голосование в этом опросе уже закрыто', 400);
+      }
+      const chatId = Number(pollRow.chat_id);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      let memberRole: string | null = null;
+      if (actor.role !== 'admin') {
+        const memberResult = await exec.execute(sql`
+        SELECT role
+        FROM public.chat_members
+        WHERE chat_id = ${chatId} AND user_id = ${userId}
+        FOR SHARE
+        `);
+        memberRole = (memberResult.rows?.[0] as { role?: string } | undefined)?.role ?? null;
+        if (!memberRole) throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+
+      const voteResult = await exec.execute(sql`
+        SELECT option_id
+        FROM public.poll_votes
+        WHERE poll_id = ${pollId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
+      const current = new Set(
+        (voteResult.rows || []).map((row) => Number((row as { option_id: number }).option_id))
+      );
+      const next = new Set<number>();
+      if (Number(pollRow.allows_multiple) === 1) {
+        for (const currentOptionId of current) next.add(currentOptionId);
+        if (next.has(optionId)) next.delete(optionId);
+        else next.add(optionId);
+      } else {
+        next.add(optionId);
+        if (current.size === 1 && current.has(optionId)) next.clear();
+      }
+
+      await exec.delete(pollVotes).where(and(eq(pollVotes.pollId, pollId), eq(pollVotes.userId, userId)));
+      const nextIds = Array.from(next);
+      if (nextIds.length > 0) {
+        await exec.insert(pollVotes).values(
+        nextIds.map((id) => ({
+          pollId,
+          userId,
+          optionId: id,
+          createdAt: new Date(),
+        }))
+        ).onConflictDoNothing();
+      }
+      return nextIds;
+    },
+    async ensureChatAdminOrDirectMemberForE2ee(chatId: number, userId: number): Promise<void> {
+      const chatResult = await exec.execute(sql`
+        SELECT kind
+        FROM public.chats
+        WHERE id = ${chatId}
+        FOR UPDATE
+      `);
+      const chat = chatResult.rows?.[0] as { kind?: string } | undefined;
+      if (!chat) throw new DatabasePersistenceError('Чат не найден', 404);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      const memberResult = await exec.execute(sql`
+        SELECT role
+        FROM public.chat_members
+        WHERE chat_id = ${chatId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
+      const memberRole = (memberResult.rows?.[0] as { role?: string } | undefined)?.role ?? null;
+      if (!memberRole) throw new DatabasePersistenceError('Доступ запрещен', 403);
+      if (chat.kind !== 'direct' && actor.role !== 'admin' && memberRole !== 'owner' && memberRole !== 'admin') {
+        throw new DatabasePersistenceError('Включить E2EE могут только администраторы чата', 403);
+      }
+      await exec.execute(sql`
+        UPDATE public.chats
+        SET e2ee_enabled = 1, updated_at = COALESCE(updated_at, now())
+        WHERE id = ${chatId}
+      `);
+    },
+    async isChatE2eeEnabled(chatId: number): Promise<boolean> {
+      const result = await exec.execute(sql`
+        SELECT e2ee_enabled
+        FROM public.chats
+        WHERE id = ${chatId}
+        LIMIT 1
+      `);
+      const row = result.rows?.[0] as { e2ee_enabled?: number | boolean } | undefined;
+      return Boolean(row && Number(row.e2ee_enabled) === 1);
     },
     async upsertNotification(n: NotificationRecord): Promise<void> {
       await exec

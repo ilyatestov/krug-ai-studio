@@ -134,35 +134,24 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^(Личный|Канал|Тема|Группа|Заметки)\s*·\s*тихо$/);
   if (m) return `${RU_TO_EN[m[1]] || m[1]} · muted`;
 
-  m = trimmed.match(/^Закрепить чат «(.+)»$/);
-  if (m) return `Pin chat "${m[1]}"`;
-
-  m = trimmed.match(/^Открепить чат «(.+)»$/);
-  if (m) return `Unpin chat "${m[1]}"`;
-
-  m = trimmed.match(/^Войти через (.+)$/);
-  if (m) return `Continue with ${m[1]}`;
-
-  m = trimmed.match(/^Удалить ответ$/);
-  if (m) return 'Delete reply';
-
-  m = trimmed.match(/^Люди\s*\((\d+)\)$/);
-  if (m) return `People (${m[1]})`;
-
-  m = trimmed.match(/^Скорость воспроизведения:\s*(.+)$/);
-  if (m) return `Playback speed: ${m[1]}`;
-
-  m = trimmed.match(/^Файл:\s*([\s\S]+)$/);
-  if (m) return `File: ${m[1]}`;
-
-  m = trimmed.match(/^Поставить\s+(.+)$/);
-  if (m) return `React ${m[1]}`;
-
-  m = trimmed.match(/^(\d+)\s+(участник|участника|участников)$/);
-  if (m) return `${m[1]} ${Number(m[1]) === 1 ? 'member' : 'members'}`;
-
-  m = trimmed.match(/^(\d+)\s+(чат|чата|чатов)$/);
-  if (m) return `${m[1]} ${Number(m[1]) === 1 ? 'chat' : 'chats'}`;
+  if ((m = trimmed.match(/^Закрепить чат «(.+)»$/))) return `Pin chat "${m[1]}"`;
+  if ((m = trimmed.match(/^Открепить чат «(.+)»$/))) return `Unpin chat "${m[1]}"`;
+  if ((m = trimmed.match(/^Войти через (.+)$/))) return `Continue with ${m[1]}`;
+  if (/^Удалить ответ$/.test(trimmed)) return 'Delete reply';
+  if ((m = trimmed.match(/^Люди\s*\((\d+)\)$/))) return `People (${m[1]})`;
+  if ((m = trimmed.match(/^Скорость воспроизведения:\s*(.+)$/))) return `Playback speed: ${m[1]}`;
+  if ((m = trimmed.match(/^Файл:\s*([\s\S]+)$/))) return `File: ${m[1]}`;
+  if ((m = trimmed.match(/^Поставить\s+(.+)$/))) return `React ${m[1]}`;
+  if ((m = trimmed.match(/^(\d+)\s+(?:участник|участника|участников)$/))) return `${m[1]} ${Number(m[1]) === 1 ? 'member' : 'members'}`;
+  if ((m = trimmed.match(/^(\d+)\s+(?:чат|чата|чатов)$/))) return `${m[1]} ${Number(m[1]) === 1 ? 'chat' : 'chats'}`;
+  if ((m = trimmed.match(/^Квота:\s*(.+?)\s*\/\s*(\d+)\s*МБ\s*·\s*Хранение:\s*(.+?)\s*·\s*Пространств:\s*(\d+)$/))) {
+    const ret = m[3] === 'бессрочно' ? 'unlimited' : m[3].replace(/\s*дн\.$/, ' d');
+    return `Quota: ${m[1]} / ${m[2]} MB · Retention: ${ret} · Workspaces: ${m[4]}`;
+  }
+  if ((m = trimmed.match(/^Использовано:\s*(.+?)\s+из\s+(\d+)\s*МБ\s*\(([^)]+)\)\s*·\s*Срок хранения:\s*(.+)$/))) {
+    const ret = m[4] === 'бессрочно' ? 'unlimited' : m[4].replace(/\s*дн\.$/, ' d');
+    return `Used: ${m[1]} of ${m[2]} MB (${m[3]}) · Retention: ${ret}`;
+  }
 
   m = trimmed.match(/^База знаний\s*·\s*([\s\S]+)$/);
   if (m) return `Knowledge base · ${m[1]}`;
@@ -293,11 +282,20 @@ export function translateDynamic(trimmed) {
   if ((m = trimmed.match(/^Открыть тред:\s*(\d+)\s*(?:ответ|ответа|ответов)$/))) {
     return `Open thread: ${m[1]} ${Number(m[1]) === 1 ? 'reply' : 'replies'}`;
   }
+  if ((m = trimmed.match(/^(\d+)\s+(?:ответ|ответа|ответов)(\s*·\s*[\s\S]+)?$/))) {
+    return `${m[1]} ${Number(m[1]) === 1 ? 'reply' : 'replies'}${m[2] || ''}`;
+  }
   if ((m = trimmed.match(/^Ответ на:\s*([\s\S]*)$/))) return `Reply to: ${m[1]}`;
   if ((m = trimmed.match(/^Реакция\s+(.+)$/))) return `React ${m[1]}`;
   if ((m = trimmed.match(/^К последним сообщениям\s*\(скрыто:\s*(\d+)\)$/))) return `Jump to latest messages (hidden: ${m[1]})`;
   if ((m = trimmed.match(/^Отправка отложенных сообщений\s*\((\d+)\)\u2026$/))) return `Sending queued messages (${m[1]})…`;
   if ((m = trimmed.match(/^Проголосовало:\s*(\d+)$/))) return `Votes: ${m[1]}`;
+  if ((m = trimmed.match(/^Пользователь\s+(.+?)\s+(заблокирован|разблокирован)$/))) {
+    return `User ${m[1]} ${m[2] === 'заблокирован' ? 'blocked' : 'unblocked'}`;
+  }
+  if ((m = trimmed.match(/^Повтор не удался:\s*([\s\S]+)$/))) {
+    return `Retry failed: ${m[1] === 'ошибка' ? 'error' : m[1]}`;
+  }
 
   m = trimmed.match(/^(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+(\d{4}))?$/i);
   if (m) {
@@ -315,6 +313,9 @@ export function translateDynamic(trimmed) {
     const verb = RU_TO_EN[m[1]] || m[1];
     return `Confirm ${verb}?`;
   }
+
+  const sized = trimmed.replace(/\b(\d+(?:[.,]\d+)?)\s+(Б|КБ|МБ|ГБ)(?=[\s·),]|$)/g, (_, n, u) => `${n} ${{ Б: 'B', КБ: 'KB', МБ: 'MB', ГБ: 'GB' }[u]}`);
+  if (sized !== trimmed) return sized;
 
   return null;
 }

@@ -4,10 +4,12 @@
   --panel: #ffffff;
   --surface-2: #f1f5fb;
   --surface-hover: #e3ebf6;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-btn: #2563eb;
+  --accent-btn-hover: #1d4ed8;
   --accent-soft: rgba(37, 99, 235, 0.1);
-  --accent-teal: #0d9488;
+  --accent-teal: #0f766e;
   --teal-soft: rgba(13, 148, 136, 0.12);
   --me-bg-grad: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   --me-text: #ffffff;
@@ -15,11 +17,11 @@
   --text: #0f172a;
   --muted: #526075;
   --border: #dde5f0;
-  --danger: #dc2626;
+  --danger: #b91c1c;
   --danger-btn: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
-  --ok: #16a34a;
-  --warn: #b45309;
+  --ok: #166534;
+  --warn: #92400e;
   --code-bg: rgba(15, 23, 42, 0.06);
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
   --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.16);
@@ -34,8 +36,10 @@
   --panel: #11192b;
   --surface-2: #172238;
   --surface-hover: #1e2d48;
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
+  --accent: #4f94f8;
+  --accent-hover: #7ab1fb;
+  --accent-btn: #2563eb;
+  --accent-btn-hover: #1d4ed8;
   --accent-soft: rgba(59, 130, 246, 0.18);
   --accent-teal: #2dd4bf;
   --teal-soft: rgba(45, 212, 191, 0.14);
@@ -220,7 +224,7 @@ button {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   padding: 0.48rem 0.85rem;
-  background: var(--accent);
+  background: var(--accent-btn);
   color: #fff;
   font: inherit;
   font-size: 0.9rem;
@@ -235,7 +239,7 @@ button {
 }
 
 :where(button:hover:not(:disabled)) {
-  background: var(--accent-hover);
+  background: var(--accent-btn-hover);
 }
 
 button:active:not(:disabled) {
@@ -424,13 +428,13 @@ label {
 }
 
 #swUpdateBtn {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: #fff;
   border-color: transparent;
 }
 
 #swUpdateBtn:hover {
-  background: var(--accent-hover);
+  background: var(--accent-btn-hover);
 }
 
 #swUpdateDismissBtn {
@@ -963,7 +967,7 @@ body:has(#auth:not([style*="display: none"])) {
   white-space: nowrap;
   text-align: center;
   min-width: 0;
-  background: var(--accent);
+  background: var(--accent-btn);
   color: #fff;
   border-color: transparent;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
@@ -1149,7 +1153,7 @@ body:has(#auth:not([style*="display: none"])) {
 }
 
 .unread-pill {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: #fff;
   border-radius: 999px;
   font-size: 0.7rem;
@@ -1811,7 +1815,7 @@ button.msg-file-btn:hover:not(:disabled) {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: var(--accent);
+  background: var(--accent-btn);
   color: #fff;
   display: inline-flex;
   align-items: center;
@@ -3483,6 +3487,10 @@ input[type="checkbox"].toggle-checkbox {
     bottom: calc(82px + env(safe-area-inset-bottom, 0px));
     width: max-content;
     max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+  body:has(#modalBackdrop[aria-hidden="false"]) .toast {
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    bottom: auto;
   }
 }
 
@@ -6060,7 +6068,7 @@ button.wiki-page-card:hover:not(:disabled) {
     height: 17px;
     padding: 0 4px;
     border-radius: 999px;
-    background: var(--accent);
+    background: var(--accent-btn);
     color: #fff;
     font-size: 0.62rem;
     font-weight: 700;

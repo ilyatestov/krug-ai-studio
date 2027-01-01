@@ -304,6 +304,49 @@ describe('Frontend RU/EN i18n (Stage 14)', () => {
     assert.equal(translatePhrase('Проголосовало: 7', 'en'), 'Votes: 7');
     assert.equal(translatePhrase('1 уч.', 'en'), '1 mbr.');
     assert.equal(translatePhrase('Дизайн · 4 уч.', 'en'), 'Дизайн · 4 mbr.');
+    assert.equal(translatePhrase('Ничего не найдено', 'en'), 'Nothing found');
+    assert.equal(translatePhrase('Создайте первый чат', 'en'), 'Create your first chat');
+    assert.equal(translatePhrase('Сообщений пока нет', 'en'), 'No messages yet');
+    assert.equal(
+      translatePhrase('Напишите первое сообщение, перетащите файл в окно или вставьте изображение через Ctrl+V.', 'en'),
+      'Write your first message, drop a file here, or paste an image with Ctrl+V.'
+    );
+    assert.equal(translatePhrase('Загрузка сообщений…', 'en'), 'Loading messages…');
+    assert.equal(translatePhrase('+ Вебхук', 'en'), '+ Webhook');
+    assert.equal(translatePhrase('+ Создать бота', 'en'), '+ Create bot');
+    assert.equal(translatePhrase('+ Создать организацию', 'en'), '+ Create organization');
+    assert.equal(translatePhrase('API-токен бота', 'en'), 'Bot API token');
+    assert.equal(translatePhrase('2FA включена', 'en'), '2FA enabled');
+    assert.equal(translatePhrase('2FA отключена', 'en'), '2FA disabled');
+    assert.equal(translatePhrase('Web Crypto API недоступен в этом браузере', 'en'), 'Web Crypto API is unavailable in this browser');
+    assert.equal(translatePhrase('Пользователь alice заблокирован', 'en'), 'User alice blocked');
+    assert.equal(translatePhrase('Пользователь alice разблокирован', 'en'), 'User alice unblocked');
+    assert.equal(translatePhrase('Повтор не удался: timeout', 'en'), 'Retry failed: timeout');
+    assert.equal(translatePhrase('70 Б', 'en'), '70 B');
+    assert.equal(translatePhrase('15 КБ', 'en'), '15 KB');
+    assert.equal(translatePhrase('2.5 МБ', 'en'), '2.5 MB');
+    assert.equal(translatePhrase('report.pdf (15 КБ)', 'en'), 'report.pdf (15 KB)');
+    assert.equal(translatePhrase('15 КБ · 07:12', 'en'), '15 KB · 07:12');
+    assert.equal(translatePhrase('1 ответ', 'en'), '1 reply');
+    assert.equal(translatePhrase('2 ответа', 'en'), '2 replies');
+    assert.equal(translatePhrase('5 ответов', 'en'), '5 replies');
+    assert.equal(translatePhrase('1 ответ · 07:43', 'en'), '1 reply · 07:43');
+    assert.equal(
+      translatePhrase('Квота: 12.5 / 500 МБ · Хранение: 30 дн. · Пространств: 3', 'en'),
+      'Quota: 12.5 / 500 MB · Retention: 30 d · Workspaces: 3'
+    );
+    assert.equal(
+      translatePhrase('Квота: 0 / 100 МБ · Хранение: бессрочно · Пространств: 1', 'en'),
+      'Quota: 0 / 100 MB · Retention: unlimited · Workspaces: 1'
+    );
+    assert.equal(
+      translatePhrase('Использовано: 12.5 из 500 МБ (2.5%) · Срок хранения: 30 дн.', 'en'),
+      'Used: 12.5 of 500 MB (2.5%) · Retention: 30 d'
+    );
+    assert.equal(
+      translatePhrase('Использовано: 0 из 100 МБ (0%) · Срок хранения: бессрочно', 'en'),
+      'Used: 0 of 100 MB (0%) · Retention: unlimited'
+    );
 
     const attrs = (initial: Record<string, string>) => {
       const m = new Map(Object.entries(initial));

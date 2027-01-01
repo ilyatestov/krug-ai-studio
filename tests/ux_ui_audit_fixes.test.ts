@@ -2361,7 +2361,7 @@ describe('UX/UI Audit Fixes & Regressions', () => {
 
   it('Stage 5: teal/cyan status tokens, compact mobile chat header, workspace modal polish, sticky save bar, and untouched SW', () => {
     const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
-    assert.ok(css.includes('--accent-teal: #0d9488;'));
+    assert.ok(css.includes('--accent-teal: #0f766e;'));
     assert.ok(css.includes('--accent-teal: #2dd4bf;'));
     assert.ok(css.includes('--teal-soft: rgba(45, 212, 191, 0.14);'));
     assert.ok(css.includes('.ws-section-form > b,'));
@@ -5197,6 +5197,51 @@ describe('UX/UI Audit Fixes & Regressions', () => {
     assert.ok(listSrc.includes("metaSpan.className = 'chat-member-hint';"), 'fallback member count must use .chat-member-hint');
     const i18nSrc = fs.readFileSync(path.join(FRONTEND_DIR, 'i18n.js'), 'utf8');
     assert.ok(i18nSrc.includes("!el.classList?.contains('chat-member-hint')"), 'i18n must allow .chat-member-hint inside .chat-item-sub');
+  });
+
+  it('stage 43: --accent-btn tokens meet WCAG AA (>= 4.5:1) against white text in light and dark themes', () => {
+    const css = fs.readFileSync(path.join(FRONTEND_DIR, 'styles.css'), 'utf8');
+    const relLum = (hex: string) => {
+      const m = hex.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+      assert.ok(m, `Expected 6-digit hex color, got ${hex}`);
+      const ch = [m[1], m[2], m[3]].map((x) => {
+        const v = parseInt(x, 16) / 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const contrastWhite = (hex: string) => (1.0 + 0.05) / (relLum(hex) + 0.05);
+
+    const lightBlock = css.match(/:root\s*\{([^}]+)\}/)?.[1] || '';
+    const darkBlock = css.match(/\[data-theme="dark"\]\s*\{([^}]+)\}/)?.[1] || '';
+    for (const [theme, block] of [['light', lightBlock], ['dark', darkBlock]] as const) {
+      const btnHex = block.match(/--accent-btn:\s*(#[0-9a-f]{6})/i)?.[1];
+      const hoverHex = block.match(/--accent-btn-hover:\s*(#[0-9a-f]{6})/i)?.[1];
+      assert.ok(btnHex, `${theme} theme must define --accent-btn`);
+      assert.ok(hoverHex, `${theme} theme must define --accent-btn-hover`);
+      assert.ok(contrastWhite(btnHex) >= 4.5, `${theme} --accent-btn (${btnHex}) contrast ${contrastWhite(btnHex).toFixed(2)} < 4.5`);
+      assert.ok(contrastWhite(hoverHex) >= 4.5, `${theme} --accent-btn-hover (${hoverHex}) contrast ${contrastWhite(hoverHex).toFixed(2)} < 4.5`);
+    }
+    assert.ok(!/button\s*\{[^}]*background:\s*var\(--accent\);/s.test(css), 'base button must use --accent-btn');
+    assert.ok(!/\.unread-pill\s*\{[^}]*background:\s*var\(--accent\);/s.test(css), '.unread-pill must use --accent-btn');
+    assert.ok(css.includes('background: var(--accent-btn);'), 'styles.css must apply --accent-btn');
+
+    const contrastPair = (fg: string, bg: string) => {
+      const l1 = relLum(fg);
+      const l2 = relLum(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const parseVars = (block: string) =>
+      Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]));
+    for (const [theme, block] of [['light', lightBlock], ['dark', darkBlock]] as const) {
+      const vars = parseVars(block);
+      for (const bgKey of ['--bg', '--panel', '--surface-2']) {
+        for (const fgKey of ['--text', '--muted', '--accent', '--accent-teal', '--danger', '--ok', '--warn']) {
+          const r = contrastPair(vars[fgKey], vars[bgKey]);
+          assert.ok(r >= 4.5, `${theme} ${fgKey} (${vars[fgKey]}) on ${bgKey} (${vars[bgKey]}) contrast ${r.toFixed(2)} < 4.5`);
+        }
+      }
+    }
   });
 
 });

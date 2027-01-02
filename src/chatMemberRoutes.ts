@@ -8,6 +8,7 @@ import {
   fetchChatAndMembersFromDb,
   fetchUserByIdFromDb,
   isDbPersistenceActive,
+  listChatMembersWithAccessFromDb,
   persistChatMemberAsync,
   isChatMemberFromDb,
   updateChatMemberRoleAsync,
@@ -36,27 +37,50 @@ export const chatMemberRouter = Router();
 chatMemberRouter.get('/:chat_id/members', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const chatId = Number(req.params.chat_id);
   const viewerId = req.userId!;
-  if (!(await ensureChatMemberAsync(chatId, viewerId, res))) return;
+  let authoritativeMembers: Awaited<ReturnType<typeof listChatMembersWithAccessFromDb>> = null;
   if (isDbPersistenceActive()) {
-    const refreshed = await fetchChatAndMembersFromDb(chatId);
-    if (!refreshed) {
-      res.status(503).json({ detail: 'Не удалось получить актуальный состав участников чата' });
-      return;
+    try {
+      authoritativeMembers = await listChatMembersWithAccessFromDb(chatId, viewerId);
+    } catch (error) {
+      if (error instanceof DatabasePersistenceError) {
+        res.status(error.statusCode).json({ detail: error.message });
+        return;
+      }
+      throw error;
     }
   }
-  const viewerIsAdmin = isSystemAdmin(viewerId);
-  const members = getChatMembers(chatId).map((m) => {
+  if (authoritativeMembers) {
+    if (!authoritativeMembers.allowed) {
+      res.status(403).json({ detail: 'Доступ запрещен' });
+      return;
+    }
+  } else {
+    if (!(await ensureChatMemberAsync(chatId, viewerId, res))) return;
+    if (isDbPersistenceActive()) {
+      const refreshed = await fetchChatAndMembersFromDb(chatId);
+      if (!refreshed) {
+        res.status(503).json({ detail: 'Не удалось получить актуальный состав участников чата' });
+        return;
+      }
+    }
+  }
+  const viewerIsAdmin = authoritativeMembers?.viewerIsAdmin ?? isSystemAdmin(viewerId);
+  const roster = authoritativeMembers?.members ?? getChatMembers(chatId);
+  const members = roster.map((m) => {
     const u = db.users.get(m.user_id);
     const p = db.presence.get(m.user_id);
-    const canSeePresence = m.user_id === viewerId || viewerIsAdmin || Boolean(u?.privacy_online_visible);
+    const privacyOnlineVisible = 'privacy_online_visible' in m
+      ? m.privacy_online_visible
+      : Number(u?.privacy_online_visible || 0);
+    const canSeePresence = m.user_id === viewerId || viewerIsAdmin || Boolean(privacyOnlineVisible);
     return {
       user_id: m.user_id,
       role: m.role,
       joined_at: m.joined_at,
       last_read_at: m.last_read_at,
-      username: u?.username || '',
-      display_name: u?.display_name || null,
-      avatar_path: u?.avatar_path || null,
+      username: 'username' in m ? m.username : (u?.username || ''),
+      display_name: 'display_name' in m ? m.display_name : (u?.display_name || null),
+      avatar_path: 'avatar_path' in m ? m.avatar_path : (u?.avatar_path || null),
       is_online: canSeePresence ? (p?.is_online || 0) : 0,
       last_seen_at: canSeePresence ? (p?.last_seen_at || u?.last_login_at || null) : null,
     };

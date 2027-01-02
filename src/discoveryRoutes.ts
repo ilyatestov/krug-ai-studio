@@ -10,7 +10,7 @@ import {
   fetchChatAndMembersFromDb,
   isDbPersistenceActive,
   listUserChatIdsFromDb,
-  searchGlobalMessagesInDb,
+  searchGlobalMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import { logAction } from './logging.ts';
 import {
@@ -159,6 +159,7 @@ searchRouter.get('/', requireUser, async (req: AuthenticatedRequest, res: Respon
   }
 
   const qLower = query.toLowerCase();
+  const authoritativeReads = areAuthoritativePostgresReadsEnabled();
   let userChatIds: number[];
   try {
     const databaseChatIds = await listUserChatIdsFromDb(userId);
@@ -216,23 +217,33 @@ searchRouter.get('/', requireUser, async (req: AuthenticatedRequest, res: Respon
   }
   matchedChats.sort((a, b) => b.is_pinned - a.is_pinned || b.id - a.id);
 
-  const matchedMsgMap = new Map<number, MessageRecord>();
-  const accessibleSet = new Set(accessibleChatIds);
-
-  const authoritativeReads = areAuthoritativePostgresReadsEnabled();
+  let authorizedChatIds = accessibleChatIds;
+  let authoritativeMessages: MessageRecord[] = [];
   if (authoritativeReads && accessibleChatIds.length > 0) {
     try {
-      const dbMessages = await searchGlobalMessagesInDb(accessibleChatIds, query, limit);
-      await ensureSendersLoadedFromDb(dbMessages.map((message) => message.sender_id));
-      for (const message of dbMessages) {
-        if (!message.is_deleted && accessibleSet.has(message.chat_id)) {
-          matchedMsgMap.set(message.id, message);
-        }
+      const search = await searchGlobalMessagesWithAccessFromDb(userId, accessibleChatIds, query, limit);
+      if (!search) throw new DatabasePersistenceError('Не удалось выполнить поиск по сообщениям', 503);
+      authorizedChatIds = search.chatIds;
+      authoritativeMessages = search.messages;
+      const allowedChats = new Set(authorizedChatIds);
+      for (let index = matchedChats.length - 1; index >= 0; index--) {
+        if (!allowedChats.has(matchedChats[index]!.id)) matchedChats.splice(index, 1);
       }
+      await ensureSendersLoadedFromDb(authoritativeMessages.map((message) => message.sender_id));
     } catch (error) {
       res.status(error instanceof DatabasePersistenceError ? error.statusCode : 503)
         .json({ detail: 'Не удалось выполнить поиск по сообщениям' });
       return;
+    }
+  }
+  const accessibleSet = new Set(authorizedChatIds);
+
+  const matchedMsgMap = new Map<number, MessageRecord>();
+  if (authoritativeReads && authorizedChatIds.length > 0) {
+    for (const message of authoritativeMessages) {
+      if (!message.is_deleted && accessibleSet.has(message.chat_id)) {
+        matchedMsgMap.set(message.id, message);
+      }
     }
   } else if (!authoritativeReads) {
     for (const cid of accessibleChatIds) {

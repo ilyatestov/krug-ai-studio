@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { getClientIp, requireUser, sanitizeText, type AuthenticatedRequest } from './auth.ts';
-import { canPostInChat, ChatActionError, createChatMessage, ensureChatMemberAsync, getChatRole, isSystemAdmin } from './chatService.ts';
+import { ChatActionError, createChatMessage, ensureChatMemberAsync, getChatRole, isSystemAdmin } from './chatService.ts';
+import {
+  DatabasePersistenceError,
+  enableChatE2eeTx,
+  isChatAdminFromDb,
+  isChatE2eeEnabledFromDb,
+  listChatMembersWithAccessFromDb,
+} from './db/repository.ts';
 import { logAction } from './logging.ts';
 import { db, getChatMembers, nowIso } from './store.ts';
 import { broadcastChat } from './ws.ts';
@@ -63,6 +70,14 @@ export function isChatE2eeEnabled(chatId: number): boolean {
   return e2eeEnabledChats.has(chatId);
 }
 
+async function resolveChatE2eeEnabled(chatId: number): Promise<boolean> {
+  const databaseEnabled = await isChatE2eeEnabledFromDb(chatId);
+  if (databaseEnabled === null) return e2eeEnabledChats.has(chatId);
+  if (databaseEnabled) e2eeEnabledChats.add(chatId);
+  else e2eeEnabledChats.delete(chatId);
+  return databaseEnabled;
+}
+
 export function resetE2eeForTests(): void {
   devicesById.clear();
   deviceIdsByUser.clear();
@@ -102,8 +117,10 @@ function deviceKeyMaterial(d: E2eeDeviceRecord): string {
   return `${d.user_id}:${d.public_jwk.x}:${d.public_jwk.y}`;
 }
 
-export function computeChatSafetyFingerprint(chatId: number): string | null {
-  const members = getChatMembers(chatId);
+export function computeChatSafetyFingerprint(
+  chatId: number,
+  members: Array<{ user_id: number }> = getChatMembers(chatId)
+): string | null {
   const materials: string[] = [];
   for (const m of members) {
     const devIds = deviceIdsByUser.get(m.user_id);
@@ -129,12 +146,20 @@ function validateCiphertextEnvelope(raw: unknown): { iv: string; ct: string; sen
   return { iv: obj.iv, ct: obj.ct, ...(senderKeyId ? { sender_key_id: senderKeyId } : {}) };
 }
 
-function canToggleChatE2ee(chatId: number, userId: number): boolean {
-  if (isSystemAdmin(userId)) return true;
+async function canToggleChatE2ee(chatId: number, userId: number): Promise<boolean> {
   const chat = db.chats.get(chatId);
   if (chat?.kind === 'direct') return true;
+  const databaseAccess = await isChatAdminFromDb(chatId, userId);
+  if (databaseAccess !== null) return databaseAccess;
+  if (isSystemAdmin(userId)) return true;
   const role = getChatRole(chatId, userId);
   return role === 'owner' || role === 'admin';
+}
+
+async function getCurrentChatMembers(chatId: number, userId: number) {
+  const snapshot = await listChatMembersWithAccessFromDb(chatId, userId);
+  if (snapshot === null) return getChatMembers(chatId);
+  return snapshot.allowed ? snapshot.members : null;
 }
 
 e2eeRouter.post('/devices', requireUser, (req: AuthenticatedRequest, res: Response) => {
@@ -206,8 +231,20 @@ e2eeRouter.delete('/devices/:device_id', requireUser, (req: AuthenticatedRequest
 
 e2eeRouter.get('/chats/:chat_id/keys', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const chatId = Number(req.params.chat_id);
-  if (!(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
-  const members = getChatMembers(chatId);
+  const userId = req.userId!;
+  if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
+  let members;
+  try {
+    members = await getCurrentChatMembers(chatId, userId);
+  } catch (error) {
+    if (!(error instanceof DatabasePersistenceError)) throw error;
+    res.status(error.statusCode).json({ detail: 'Не удалось получить актуальный состав участников чата' });
+    return;
+  }
+  if (!members) {
+    res.status(403).json({ detail: 'Доступ запрещен' });
+    return;
+  }
   const participants = members.map((m) => {
     const u = db.users.get(m.user_id);
     const devIds = deviceIdsByUser.get(m.user_id);
@@ -218,15 +255,15 @@ e2eeRouter.get('/chats/:chat_id/keys', requireUser, async (req: AuthenticatedReq
       : [];
     return {
       user_id: m.user_id,
-      username: u?.username || `user_${m.user_id}`,
-      display_name: u?.display_name || null,
+      username: 'username' in m ? m.username : (u?.username || `user_${m.user_id}`),
+      display_name: 'display_name' in m ? m.display_name : (u?.display_name || null),
       devices,
     };
   });
   res.json({
     chat_id: chatId,
-    e2ee_enabled: e2eeEnabledChats.has(chatId),
-    safety_fingerprint: computeChatSafetyFingerprint(chatId),
+    e2ee_enabled: await resolveChatE2eeEnabled(chatId),
+    safety_fingerprint: computeChatSafetyFingerprint(chatId, members),
     participants,
   });
 });
@@ -235,17 +272,48 @@ e2eeRouter.post('/chats/:chat_id/enable', requireUser, async (req: Authenticated
   const chatId = Number(req.params.chat_id);
   const userId = req.userId!;
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
-  if (!canToggleChatE2ee(chatId, userId)) {
+  let canToggle: boolean;
+  try {
+    canToggle = await canToggleChatE2ee(chatId, userId);
+  } catch (error) {
+    if (!(error instanceof DatabasePersistenceError)) throw error;
+    res.status(error.statusCode).json({ detail: 'Не удалось проверить права администратора чата' });
+    return;
+  }
+  if (!canToggle) {
     res.status(403).json({ detail: 'Включить E2EE могут только администраторы чата или участники личной переписки' });
     return;
   }
-  e2eeEnabledChats.add(chatId);
+  let members;
+  try {
+    members = await getCurrentChatMembers(chatId, userId);
+  } catch (error) {
+    if (!(error instanceof DatabasePersistenceError)) throw error;
+    res.status(error.statusCode).json({ detail: 'Не удалось получить актуальный состав участников чата' });
+    return;
+  }
+  if (!members) {
+    res.status(403).json({ detail: 'Доступ запрещен' });
+    return;
+  }
+  const wasEnabled = e2eeEnabledChats.has(chatId);
+  try {
+    await enableChatE2eeTx(chatId, userId, () => e2eeEnabledChats.add(chatId));
+  } catch (error) {
+    if (!wasEnabled) e2eeEnabledChats.delete(chatId);
+    if (error instanceof DatabasePersistenceError) {
+      res.status(error.statusCode).json({ detail: error.message });
+      return;
+    }
+    throw error;
+  }
+  if (!wasEnabled && e2eeEnabledChats.has(chatId) === false) e2eeEnabledChats.add(chatId);
   broadcastChat(chatId, { event: 'chat_e2ee_enabled', chat_id: chatId }, 0);
   logAction(userId, 'chat_e2ee_enabled', `chat_id=${chatId}`, getClientIp(req));
   res.json({
     chat_id: chatId,
     e2ee_enabled: true,
-    safety_fingerprint: computeChatSafetyFingerprint(chatId),
+    safety_fingerprint: computeChatSafetyFingerprint(chatId, members),
   });
 });
 
@@ -253,8 +321,20 @@ e2eeRouter.put('/chats/:chat_id/key-envelopes', requireUser, async (req: Authent
   const chatId = Number(req.params.chat_id);
   const userId = req.userId!;
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
-  if (!e2eeEnabledChats.has(chatId)) {
+  if (!(await resolveChatE2eeEnabled(chatId))) {
     res.status(409).json({ detail: 'Для этого чата режим E2EE не включён' });
+    return;
+  }
+  let members;
+  try {
+    members = await getCurrentChatMembers(chatId, userId);
+  } catch (error) {
+    if (!(error instanceof DatabasePersistenceError)) throw error;
+    res.status(error.statusCode).json({ detail: 'Не удалось получить актуальный состав участников чата' });
+    return;
+  }
+  if (!members) {
+    res.status(403).json({ detail: 'Доступ запрещен' });
     return;
   }
   const fromDeviceId = Number(req.body?.from_device_id);
@@ -268,7 +348,7 @@ e2eeRouter.put('/chats/:chat_id/key-envelopes', requireUser, async (req: Authent
     res.status(400).json({ detail: 'Ожидается от 1 до 200 конвертов ключей' });
     return;
   }
-  const memberIds = new Set(getChatMembers(chatId).map((m) => m.user_id));
+  const memberIds = new Set(members.map((m) => m.user_id));
   const now = nowIso();
   let stored = 0;
   for (const item of rawList) {
@@ -362,13 +442,8 @@ e2eeRouter.post('/chats/:chat_id/messages', requireUser, async (req: Authenticat
   const chatId = Number(req.params.chat_id);
   const userId = req.userId!;
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
-  if (!e2eeEnabledChats.has(chatId)) {
+  if (!(await resolveChatE2eeEnabled(chatId))) {
     res.status(409).json({ detail: 'Для этого чата режим E2EE не включён' });
-    return;
-  }
-  const chat = db.chats.get(chatId);
-  if (!canPostInChat(chat, userId)) {
-    res.status(403).json({ detail: 'В канале могут публиковать только администраторы' });
     return;
   }
   const env = validateCiphertextEnvelope(req.body?.envelope);

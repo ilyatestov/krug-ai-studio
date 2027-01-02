@@ -13,6 +13,7 @@ let chatId = 0;
 let messageId = 0;
 let russianMessageId = 0;
 const postedMessageIds: number[] = [];
+const createdUserIds: number[] = [];
 let lockClient: PoolClient | null = null;
 const previousStatementTimeout = process.env.KRUG_PG_STATEMENT_TIMEOUT_MS;
 const enabled = process.env.KRUG_RUN_POSTGRES_INTEGRATION_TESTS === '1' && Boolean(
@@ -50,6 +51,25 @@ async function postMessage(path: string, token: string, body: string): Promise<{
     json = { raw };
   }
   return { status: response.status, json };
+}
+
+async function waitForLockWait(queryPattern: string, minimumCount = 1): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const waiting = await pool.query(
+      `SELECT pid FROM pg_stat_activity
+       WHERE datname = current_database()
+         AND state = 'active'
+         AND wait_event_type = 'Lock'
+         AND query ILIKE $1
+         AND pid <> pg_backend_pid()
+       LIMIT $2`,
+      [`%${queryPattern}%`, minimumCount]
+    );
+    if ((waiting.rowCount ?? 0) >= minimumCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`Timed out waiting for ${minimumCount} database lock wait(s) matching ${queryPattern}`);
 }
 
 describe('PostgreSQL message history and search fail closed', { skip: !enabled }, () => {
@@ -116,6 +136,8 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     if (russianMessageId > 0) await pool.query('DELETE FROM public.messages WHERE id = $1', [russianMessageId]);
     if (postedMessageIds.length > 0) await pool.query('DELETE FROM public.messages WHERE id = ANY($1::int[])', [postedMessageIds]);
     if (chatId > 0) await pool.query('DELETE FROM public.chats WHERE id = $1', [chatId]);
+    if (userId > 0) await pool.query('DELETE FROM public.chats WHERE created_by = $1', [userId]);
+    if (createdUserIds.length > 0) await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [createdUserIds]);
     if (userId > 0) await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
@@ -154,6 +176,226 @@ describe('PostgreSQL message history and search fail closed', { skip: !enabled }
     const inflectionSearch = await request(`/chats/${chatId}/messages/search?q=${encodeURIComponent('машина')}`, token);
     assert.equal(inflectionSearch.status, 200, JSON.stringify(inflectionSearch.json));
     assert.ok(inflectionSearch.json.messages.some((message: any) => message.id === russianMessageId));
+  });
+
+  it('does not expose chat or global search results when revocation races with search', async () => {
+    const marker = `search-revocation-race-${randomUUID()}`;
+    const chat = await pool.query('SELECT title FROM public.chats WHERE id = $1', [chatId]);
+    const query = String(chat.rows[0]?.title || '');
+    assert.ok(query);
+    const inserted = await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, msg_type) VALUES ($1, $2, $3, \'text\') RETURNING id',
+      [chatId, userId, `${query} ${marker}`]
+    );
+    postedMessageIds.push(Number(inserted.rows[0].id));
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const chatSearch = request(`/chats/${chatId}/messages/search?q=${encodeURIComponent(query)}`, token);
+    await waitForLockWait('chat_members');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const chatResult = await chatSearch;
+    assert.equal(chatResult.status, 403, JSON.stringify(chatResult.json));
+
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const globalSearch = request(`/search?q=${encodeURIComponent(query)}`, token);
+    await waitForLockWait('chat_members');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+    const globalResult = await globalSearch;
+
+    assert.equal(globalResult.status, 200, JSON.stringify(globalResult.json));
+    assert.equal(globalResult.json.messages.some((item: any) => String(item.body).includes(marker)), false);
+    assert.equal(globalResult.json.chats.some((item: any) => item.id === chatId), false);
+
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
+  it('does not expose GraphQL chat history or chat listings after membership revocation', async () => {
+    const marker = `graphql-revocation-race-${randomUUID()}`;
+    const inserted = await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, msg_type) VALUES ($1, $2, $3, \'text\') RETURNING id',
+      [chatId, userId, marker]
+    );
+    postedMessageIds.push(Number(inserted.rows[0].id));
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const graphqlHistory = fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: `query { messages(chatId: ${chatId}, limit: 50) { id body } }`,
+      }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    await waitForLockWait('chat-member-read-acl-lock');
+    await lockClient.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [chatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const historyResult = await graphqlHistory;
+    assert.equal(historyResult.status, 400, JSON.stringify(historyResult.json));
+    assert.ok(historyResult.json.errors?.some((error: any) =>
+      String(error.message).includes('Доступ запрещен')));
+    assert.equal(JSON.stringify(historyResult.json).includes(marker), false);
+
+    const graphqlChats = fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'query { chats { id title } }' }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    const chatsResult = await graphqlChats;
+    assert.equal(chatsResult.status, 200, JSON.stringify(chatsResult.json));
+    assert.equal(chatsResult.json.data?.chats?.some((chat: any) => chat.id === chatId), false);
+
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
+  it('does not use a stale owner role for bulk message deletion after demotion', async () => {
+    const secondUser = await pool.query(
+      'INSERT INTO public.users (username, password_hash, salt) VALUES ($1, $2, $3) RETURNING id',
+      [`bulk_demote_${randomUUID().replace(/-/g, '').slice(0, 12)}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    const secondUserId = Number(secondUser.rows[0].id);
+    createdUserIds.push(secondUserId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member')",
+      [chatId, secondUserId]
+    );
+    const inserted = await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, msg_type) VALUES ($1, $2, $3, \'text\') RETURNING id',
+      [chatId, secondUserId, `bulk-demotion-race-${randomUUID()}`]
+    );
+    const insertedId = Number(inserted.rows[0].id);
+    postedMessageIds.push(insertedId);
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT role FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const deleteResponse = fetch(`${baseUrl}/chats/${chatId}/messages/bulk-delete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_ids: [insertedId] }),
+    }).then(async (response) => ({ status: response.status, json: await response.json() as any }));
+    await waitForLockWait('chat-access-member-acl-lock');
+    await lockClient.query(
+      "UPDATE public.chat_members SET role = 'member' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const demotedResult = await deleteResponse;
+    assert.equal(demotedResult.status, 200, JSON.stringify(demotedResult.json));
+    assert.equal(demotedResult.json.deleted, 0);
+    const kept = await pool.query('SELECT id, is_deleted FROM public.messages WHERE id = $1', [insertedId]);
+    assert.equal(Number(kept.rows[0]?.is_deleted), 0);
+
+    await pool.query(
+      "UPDATE public.chat_members SET role = 'owner' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+  });
+
+  it('does not expose chat tasks when membership revocation races with task listing', async () => {
+    const marker = `task-revocation-race-${randomUUID()}`;
+    await pool.query(
+      'INSERT INTO public.chat_tasks (chat_id, title, created_by) VALUES ($1, $2, $3)',
+      [chatId, marker, userId]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const taskListing = request(`/chats/${chatId}/tasks`, token);
+    await waitForLockWait('task-member-acl-lock');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await taskListing;
+    assert.equal(result.status, 403, JSON.stringify(result.json));
+    assert.equal(JSON.stringify(result.json).includes(marker), false);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
+  });
+
+  it('does not expose the chat roster when membership revocation races with roster loading', async () => {
+    const suffix = randomUUID().replace(/-/g, '');
+    const peerResult = await pool.query(
+      'INSERT INTO public.users (username, password_hash, salt) VALUES ($1, $2, $3) RETURNING id',
+      [`roster_peer_${suffix}`, 'integration-test-hash', 'integration-test-salt']
+    );
+    const peerId = Number(peerResult.rows[0].id);
+    createdUserIds.push(peerId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member')",
+      [chatId, peerId]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [chatId, userId]
+    );
+    const rosterRequest = request(`/chats/${chatId}/members`, token);
+    await waitForLockWait('chat-roster-member-acl-lock');
+    await lockClient.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, userId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await rosterRequest;
+    assert.equal(result.status, 403, JSON.stringify(result.json));
+    assert.equal(JSON.stringify(result.json).includes(`roster_peer_${suffix}`), false);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [chatId, userId]
+    );
   });
 
   it('does not reintroduce a stale cached message after PostgreSQL marks it deleted', async () => {

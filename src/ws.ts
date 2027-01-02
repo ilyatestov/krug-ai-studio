@@ -9,8 +9,14 @@ import {
 } from './auth.ts';
 import { schedulePersistenceFlush } from './backup.ts';
 import { handleCallWsEvent, removeUserFromAllCalls, type CallWsInboundPayload } from './calls.ts';
-import { isChatMemberOrAdminFromDb, syncChatMember, syncMessage } from './db/repository.ts';
-import { db, getChatMember, isChatMember, nowIso } from './store.ts';
+import {
+  fetchMessageByIdFromDb,
+  isChatMemberOrAdminFromDb,
+  isDbPersistenceActive,
+  syncChatMember,
+  syncMessage,
+} from './db/repository.ts';
+import { db, getChatMember, isChatMember, nowIso, type MessageRecord } from './store.ts';
 import { withSpanSync } from './telemetry.ts';
 import {
   activeConnections,
@@ -185,6 +191,16 @@ export function attachWebSocket(server: HttpServer): void {
         }
       }
 
+        const authoritativeReadMessages = new Map<number, MessageRecord>();
+        if (data.event === 'read' && isDbPersistenceActive() && Array.isArray(data.message_ids)) {
+          for (const midRaw of data.message_ids) {
+            const mid = Number(midRaw);
+            if (!Number.isInteger(mid) || mid <= 0) continue;
+            const message = await fetchMessageByIdFromDb(mid);
+            if (message !== undefined && message) authoritativeReadMessages.set(mid, message);
+          }
+        }
+
       const eventName = typeof data.event === 'string' && /^[a-z0-9_:-]{1,40}$/i.test(data.event) ? data.event : 'unknown';
       withSpanSync(
         `ws.inbound:${eventName}`,
@@ -249,7 +265,10 @@ export function attachWebSocket(server: HttpServer): void {
         let marked = 0;
         let maxMsgCreatedAt = '';
         for (const mid of data.message_ids) {
-          const msg = db.messages.get(Number(mid));
+          const messageId = Number(mid);
+          const msg = isDbPersistenceActive()
+            ? authoritativeReadMessages.get(messageId)
+            : db.messages.get(messageId);
           if (msg && msg.chat_id === chatId && !msg.is_deleted) {
             if (msg.created_at > maxMsgCreatedAt) maxMsgCreatedAt = msg.created_at;
             if (msg.sender_id !== userId && !msg.read_at) {

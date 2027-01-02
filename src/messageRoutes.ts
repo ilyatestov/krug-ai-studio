@@ -10,9 +10,11 @@ import {
   ensureSendersLoadedFromDb,
   fetchFilesByIdsFromDb,
   fetchMessageByIdFromDb,
+  isChatAdminFromDb,
   isDbPersistenceActive,
   markMessagesReadTx,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
   searchChatMessagesInDb,
   toggleReactionTx,
 } from './db/repository.ts';
@@ -40,6 +42,7 @@ import {
   ChatActionError,
   createChatMessage,
   enrichMessage,
+  ensureChatAdminAsync,
   ensureChatMemberAsync,
   getChatPinnedIds,
   getChatRole,
@@ -194,7 +197,16 @@ messageRouter.get('/:chat_id/messages/search', requireUser, async (req: Authenti
   if (authoritative) {
     try {
       if (query && !hasFilters) {
-        const source = await searchChatMessagesInDb(chatId, query);
+        const secureSearch = await queryChatMessagesWithAccessFromDb(
+          { chatId, limit: 200, order: 'desc' },
+          req.userId!,
+          query
+        );
+        if (secureSearch && !secureSearch.allowed) {
+          res.status(403).json({ detail: 'Доступ запрещен' });
+          return;
+        }
+        const source = secureSearch?.messages ?? await searchChatMessagesInDb(chatId, query);
         await ensureSendersLoadedFromDb(source.map((m) => m.sender_id));
         // PostgreSQL's Russian text-search configuration handles inflections; do not
         // re-apply a literal substring test to these already-matched rows.
@@ -202,7 +214,15 @@ messageRouter.get('/:chat_id/messages/search', requireUser, async (req: Authenti
       } else {
         const source: MessageRecord[] = [];
         for (let offset = 0; offset < 1000; offset += 200) {
-          const page = await queryChatMessagesFromDb({ chatId, limit: 200, offset, order: 'desc' });
+          const securePage = await queryChatMessagesWithAccessFromDb(
+            { chatId, limit: 200, offset, order: 'desc' },
+            req.userId!
+          );
+          if (securePage && !securePage.allowed) {
+            res.status(403).json({ detail: 'Доступ запрещен' });
+            return;
+          }
+          const page = securePage?.messages ?? await queryChatMessagesFromDb({ chatId, limit: 200, offset, order: 'desc' });
           if (page === null) throw new DatabasePersistenceError('Не удалось получить результаты поиска', 503);
           source.push(...page);
           if (page.length < 200) break;
@@ -248,15 +268,30 @@ messageRouter.post('/:chat_id/messages/bulk-delete', requireUser, async (req: Au
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
 
   const ids: number[] = Array.isArray(req.body?.message_ids) ? req.body.message_ids.map(Number) : [];
-  const role = getChatRole(chatId, userId);
-  const canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  let canForce = false;
+  if (areAuthoritativePostgresReadsEnabled()) {
+    try {
+      canForce = (await isChatAdminFromDb(chatId, userId)) === true;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить права на удаление сообщений' });
+      return;
+    }
+  } else {
+    const role = getChatRole(chatId, userId);
+    canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  }
   const targetMessages: MessageRecord[] = [];
   const deletedIds = new Set<number>();
 
   for (const id of ids) {
     let msg = db.messages.get(id);
     if (!msg && isDbPersistenceActive()) {
-      msg = (await fetchMessageByIdFromDb(id)) ?? undefined;
+      const databaseMessage = await fetchMessageByIdFromDb(id);
+      if (databaseMessage === undefined) {
+        res.status(503).json({ detail: 'Не удалось получить актуальные сообщения из базы данных' });
+        return;
+      }
+      msg = databaseMessage ?? undefined;
     }
     if (msg && msg.chat_id === chatId && !msg.is_deleted && (canForce || msg.sender_id === userId)) {
       targetMessages.push(msg);
@@ -341,10 +376,22 @@ messageRouter.post('/:chat_id/messages/bulk-forward', requireUser, async (req: A
     return;
   }
 
-  const sourceMsgs = rawIds
-    .map((id) => db.messages.get(id))
-    .filter((m): m is MessageRecord => Boolean(m && m.chat_id === chatId && !m.is_deleted))
-    .sort((a, b) => a.id - b.id);
+  const sourceMsgs: MessageRecord[] = [];
+  for (const id of rawIds) {
+    let sourceMsg = db.messages.get(id);
+    if (isDbPersistenceActive()) {
+      const databaseMessage = await fetchMessageByIdFromDb(id);
+      if (databaseMessage === undefined) {
+        res.status(503).json({ detail: 'Не удалось получить актуальные сообщения из базы данных' });
+        return;
+      }
+      sourceMsg = databaseMessage ?? undefined;
+    }
+    if (sourceMsg && sourceMsg.chat_id === chatId && !sourceMsg.is_deleted) {
+      sourceMsgs.push(sourceMsg);
+    }
+  }
+  sourceMsgs.sort((a, b) => a.id - b.id);
 
   if (sourceMsgs.length === 0) {
     res.status(404).json({ detail: 'Сообщения для пересылки не найдены' });
@@ -398,7 +445,12 @@ messageRouter.put('/:chat_id/messages/:message_id', requireUser, async (req: Aut
 
   let msg = db.messages.get(messageId);
   if (!msg && isDbPersistenceActive()) {
-    msg = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
   }
   if (!msg || msg.chat_id !== chatId || msg.sender_id !== userId || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено или нет прав на редактирование' });
@@ -442,7 +494,15 @@ messageRouter.get('/:chat_id/messages/:message_id/history', requireUser, async (
   const chatId = Number(req.params.chat_id);
   const messageId = Number(req.params.message_id);
   if (!(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
-  const msg = db.messages.get(messageId);
+  let msg = db.messages.get(messageId);
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.chat_id !== chatId) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
     return;
@@ -462,10 +522,25 @@ messageRouter.delete('/:chat_id/messages/:message_id', requireUser, async (req: 
 
   let msg = db.messages.get(messageId);
   if (!msg && isDbPersistenceActive()) {
-    msg = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
   }
-  const role = getChatRole(chatId, userId);
-  const canForce = role === 'owner' || role === 'admin' || isSystemAdmin(userId) || canModerateMessages(userId);
+  let canForce = canModerateMessages(userId);
+  if (areAuthoritativePostgresReadsEnabled()) {
+    try {
+      canForce = canForce || (await isChatAdminFromDb(chatId, userId)) === true;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить права на удаление сообщения' });
+      return;
+    }
+  } else {
+    const role = getChatRole(chatId, userId);
+    canForce = canForce || role === 'owner' || role === 'admin' || isSystemAdmin(userId);
+  }
   if (!msg || msg.chat_id !== chatId || (!canForce && msg.sender_id !== userId)) {
     res.status(404).json({ detail: 'Сообщение не найдено или нет прав на удаление' });
     return;
@@ -539,7 +614,15 @@ messageRouter.get('/:chat_id/messages/:message_id/readers', requireUser, async (
   const userId = req.userId!;
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
 
-  const msg = db.messages.get(messageId);
+  let msg = db.messages.get(messageId);
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.chat_id !== chatId || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
     return;
@@ -576,7 +659,12 @@ messageRouter.get('/:chat_id/messages/:message_id/thread', requireUser, async (r
 
   let target = db.messages.get(messageId);
   if (!target && isDbPersistenceActive()) {
-    target = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    target = databaseMessage ?? undefined;
   }
   if (!target || target.chat_id !== chatId || target.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
@@ -607,7 +695,12 @@ messageRouter.post('/:chat_id/messages/:message_id/thread', requireUser, async (
 
   let target = db.messages.get(messageId);
   if (!target && isDbPersistenceActive()) {
-    target = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    target = databaseMessage ?? undefined;
   }
   if (!target || target.chat_id !== chatId || target.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
@@ -659,7 +752,15 @@ messageRouter.post('/:chat_id/messages/read', requireUser, async (req: Authentic
   let maxMsgCreatedAt = '';
   const msgsToMark: MessageRecord[] = [];
   for (const id of uniqueIds) {
-    const msg = db.messages.get(id);
+    let msg = db.messages.get(id);
+    if (isDbPersistenceActive()) {
+      const databaseMessage = await fetchMessageByIdFromDb(id);
+      if (databaseMessage === undefined) {
+        res.status(503).json({ detail: 'Не удалось получить актуальные сообщения из базы данных' });
+        return;
+      }
+      msg = databaseMessage ?? undefined;
+    }
     if (msg && msg.chat_id === chatId && !msg.is_deleted) {
       if (msg.created_at > maxMsgCreatedAt) maxMsgCreatedAt = msg.created_at;
       if (msg.sender_id !== userId && !msg.read_at) {
@@ -735,8 +836,7 @@ messageRouter.use(
   createPollRouter({
     requireUser,
     ensureChatMember: ensureChatMemberAsync,
-    getChatRole,
-    isSystemAdmin,
+    ensureChatAdmin: ensureChatAdminAsync,
     invalidateChatCache,
     createPollMessage: ({ chatId, userId, question, options, allowsMultiple }) =>
       createChatMessage({
@@ -758,7 +858,12 @@ messageRouter.post('/:chat_id/messages/:message_id/reactions', requireUser, asyn
 
   let msg = db.messages.get(messageId);
   if (!msg && isDbPersistenceActive()) {
-    msg = (await fetchMessageByIdFromDb(messageId)) ?? undefined;
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
   }
   if (!msg || msg.chat_id !== chatId) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
@@ -798,7 +903,15 @@ messageRouter.post('/:chat_id/messages/:message_id/forward', requireUser, async 
   }
   if (!(await ensureChatMemberAsync(targetChatId, userId, res))) return;
 
-  const sourceMsg = db.messages.get(messageId);
+  let sourceMsg = db.messages.get(messageId);
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    sourceMsg = databaseMessage ?? undefined;
+  }
   if (!sourceMsg || sourceMsg.chat_id !== chatId || sourceMsg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение для пересылки не найдено' });
     return;

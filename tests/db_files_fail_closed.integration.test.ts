@@ -13,6 +13,8 @@ let userId = 0;
 let lockClient: PoolClient | null = null;
 let staleFileId: number | null = null;
 let aclChatId: number | null = null;
+let aclWorkspaceId: number | null = null;
+let aclOtherChatId: number | null = null;
 const aclFileIds: number[] = [];
 const aclStorageKeys: string[] = [];
 const previousStatementTimeout = process.env.KRUG_PG_STATEMENT_TIMEOUT_MS;
@@ -20,9 +22,17 @@ const enabled = process.env.KRUG_RUN_POSTGRES_INTEGRATION_TESTS === '1' && Boole
   process.env.SQL_HOST && process.env.SQL_USER && process.env.SQL_PASSWORD && process.env.SQL_DB_NAME
 );
 
-async function request(path: string, token: string): Promise<{ status: number; json: any }> {
+async function request(
+  path: string,
+  token: string,
+  options: { method?: string; body?: unknown } = {}
+): Promise<{ status: number; json: any }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(`${baseUrl}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    method: options.method,
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   const raw = await response.text();
   let json: any = null;
@@ -32,6 +42,25 @@ async function request(path: string, token: string): Promise<{ status: number; j
     json = { raw };
   }
   return { status: response.status, json };
+}
+
+async function waitForLockWait(queryPattern: string, minimumCount = 1): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const waiting = await pool.query(
+      `SELECT pid FROM pg_stat_activity
+       WHERE datname = current_database()
+         AND state = 'active'
+         AND wait_event_type = 'Lock'
+         AND query ILIKE $1
+         AND pid <> pg_backend_pid()
+       LIMIT $2`,
+      [`%${queryPattern}%`, minimumCount]
+    );
+    if ((waiting.rowCount ?? 0) >= minimumCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`Timed out waiting for ${minimumCount} database lock wait(s) matching ${queryPattern}`);
 }
 
 describe('PostgreSQL file routes fail closed on database read failures', { skip: !enabled }, () => {
@@ -90,8 +119,13 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     }
     if (aclFileIds.length > 0) await pool.query('DELETE FROM public.files WHERE id = ANY($1::int[])', [aclFileIds]);
     if (aclStorageKeys.length > 0) await pool.query('DELETE FROM public.file_storage_gc WHERE storage_key = ANY($1::text[])', [aclStorageKeys]);
+    if (aclWorkspaceId !== null) await pool.query('DELETE FROM public.workspaces WHERE id = $1', [aclWorkspaceId]);
+    if (aclOtherChatId !== null) await pool.query('DELETE FROM public.chats WHERE id = $1', [aclOtherChatId]);
     if (aclChatId !== null) await pool.query('DELETE FROM public.chats WHERE id = $1', [aclChatId]);
-    if (userId > 0) await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
+    if (userId > 0) {
+      await pool.query('DELETE FROM public.chats WHERE created_by = $1', [userId]);
+      await pool.query('DELETE FROM public.users WHERE id = $1', [userId]);
+    }
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
     delete process.env.KRUG_ENABLE_DB_TESTS;
@@ -148,6 +182,52 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     staleFileId = null;
   });
 
+  it('uses the avatar writer lock order when download authorization overlaps a profile avatar update', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const upload = await fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        filename: `avatar_lock_order_${suffix}.txt`,
+        mime_type: 'text/plain',
+        content_base64: Buffer.from('safe avatar lock ordering').toString('base64'),
+      }),
+    });
+    const uploaded = await upload.json() as any;
+    assert.equal(upload.status, 200, JSON.stringify(uploaded));
+    const fileId = Number(uploaded.id);
+    aclFileIds.push(fileId);
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query('SELECT id FROM public.users WHERE id = $1 FOR UPDATE', [userId]);
+
+    const download = fetch(`${baseUrl}/files/${fileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await waitForLockWait('file-download-actor-acl-lock');
+
+    await lockClient.query(
+      'UPDATE public.users SET avatar_path = $2 WHERE id = $1',
+      [userId, `/files/${fileId}?preview=1`]
+    );
+    await lockClient.query(
+      "SELECT pg_advisory_xact_lock(hashtext($1))",
+      [`krug:avatar-file:${fileId}`]
+    );
+    await lockClient.query('SELECT id FROM public.files WHERE id = $1 FOR KEY SHARE', [fileId]);
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const result = await download;
+    assert.equal(result.status, 200, await result.text());
+    await pool.query('UPDATE public.users SET avatar_path = NULL WHERE id = $1', [userId]);
+  });
+
   it('requires live chat membership to delete chat-scoped uploads and blocks generic chat-avatar deletion', async () => {
     const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
     const chatResult = await pool.query(
@@ -179,8 +259,100 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     };
 
     const chatFileId = await insertFile(`shared_${suffix}.txt`, aclChatId);
-    await pool.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [aclChatId, userId]);
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [aclChatId, userId]
+    );
+    const downloadRace = fetch(`${baseUrl}/files/${chatFileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await waitForLockWait('chat_members');
+    await lockClient.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [aclChatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+    const racedDownload = await downloadRace;
+    assert.ok(
+      racedDownload.status === 403 || racedDownload.status === 503,
+      `download after membership revoke must not succeed: HTTP ${racedDownload.status} ${await racedDownload.text()}`
+    );
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner')",
+      [aclChatId, userId]
+    );
 
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query("SELECT pg_advisory_xact_lock(hashtext('krug:file:user'), $1)", [userId]);
+    const uploadRace = fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        filename: `revoked_during_upload_${suffix}.txt`,
+        mime_type: 'text/plain',
+        content_base64: Buffer.from('must not persist after membership revocation').toString('base64'),
+        chat_id: aclChatId,
+      }),
+    });
+    await waitForLockWait('pg_advisory_xact_lock');
+    await pool.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [aclChatId, userId]);
+    await lockClient.query('ROLLBACK');
+    lockClient.release();
+    lockClient = null;
+    const racedUpload = await uploadRace;
+    const racedUploadBody = await racedUpload.json() as any;
+    assert.equal(racedUpload.status, 403, JSON.stringify(racedUploadBody));
+    const racedFile = await pool.query(
+      'SELECT id FROM public.files WHERE uploader_id = $1 AND filename = $2',
+      [userId, `revoked_during_upload_${suffix}.txt`]
+    );
+    assert.equal(racedFile.rowCount, 0, 'upload must revalidate membership inside the insert transaction');
+
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner')",
+      [aclChatId, userId]
+    );
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query('LOCK TABLE public.files IN ACCESS EXCLUSIVE MODE');
+    const listRace = fetch(`${baseUrl}/files?chat_id=${aclChatId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const quotaRace = fetch(`${baseUrl}/files/quota?chat_id=${aclChatId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await waitForLockWait('from "files"', 2);
+    const revokeDuringReads = pool.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [aclChatId, userId]
+    );
+    await waitForLockWait('DELETE FROM public.chat_members');
+    await lockClient.query('ROLLBACK');
+    lockClient.release();
+    lockClient = null;
+    const [listedDuringRevoke, quotaDuringRevoke] = await Promise.all([listRace, quotaRace]);
+    assert.equal(listedDuringRevoke.status, 200, await listedDuringRevoke.text());
+    assert.equal(quotaDuringRevoke.status, 200, await quotaDuringRevoke.text());
+    await revokeDuringReads;
+
+    const revokedDownload = await fetch(`${baseUrl}/files/${chatFileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(revokedDownload.status, 403, await revokedDownload.text());
+    const [revokedList, revokedQuota] = await Promise.all([
+      fetch(`${baseUrl}/files?chat_id=${aclChatId}`, { headers: { Authorization: `Bearer ${token}` } }),
+      fetch(`${baseUrl}/files/quota?chat_id=${aclChatId}`, { headers: { Authorization: `Bearer ${token}` } }),
+    ]);
+    assert.equal(revokedList.status, 403, await revokedList.text());
+    assert.equal(revokedQuota.status, 403, await revokedQuota.text());
     const revokedDelete = await fetch(`${baseUrl}/files/${chatFileId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
@@ -210,11 +382,54 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(revokedAttachmentDelete.status, 403, await revokedAttachmentDelete.text());
+    const revokedAttachmentDownload = await fetch(`${baseUrl}/files/${messageFileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(revokedAttachmentDownload.status, 403, await revokedAttachmentDownload.text());
     const attachmentStillPresent = await pool.query('SELECT id FROM public.files WHERE id = $1', [messageFileId]);
     assert.equal(attachmentStillPresent.rowCount, 1, 'a former member must not delete a file referenced by a chat message');
 
+    const otherChatResult = await pool.query(
+      "INSERT INTO public.chats (kind, title, created_by) VALUES ('group', $1, $2) RETURNING id",
+      [`file_read_acl_other_${suffix}`, userId]
+    );
+    aclOtherChatId = Number(otherChatResult.rows[0].id);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner')",
+      [aclOtherChatId, userId]
+    );
+    const uploaded = await fetch(`${baseUrl}/files/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        filename: `multi_chat_${suffix}.txt`,
+        mime_type: 'text/plain',
+        content_base64: Buffer.from('accessible through the second chat').toString('base64'),
+      }),
+    });
+    const uploadedResult = await uploaded.json() as any;
+    assert.equal(uploaded.status, 200, JSON.stringify(uploadedResult));
+    const multiChatFileId = Number(uploadedResult.id);
+    aclFileIds.push(multiChatFileId);
+    await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body, file_id) VALUES ($1, $2, $3, $4), ($5, $2, $6, $4)',
+      [aclChatId, userId, 'first chat reference', multiChatFileId, aclOtherChatId, 'second chat reference']
+    );
+    const multiChatDownload = await fetch(`${baseUrl}/files/${multiChatFileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(multiChatDownload.status, 200, await multiChatDownload.text());
+
     const avatarFileId = await insertFile(`chat_avatar_${suffix}.txt`, null);
     await pool.query('UPDATE public.chats SET avatar_path = $2 WHERE id = $1', [aclChatId, `/files/${avatarFileId}`]);
+    await pool.query('UPDATE public.users SET avatar_path = $2 WHERE id = $1', [userId, `/files/${avatarFileId}`]);
+    const sharedAvatarDownload = await fetch(`${baseUrl}/files/${avatarFileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(sharedAvatarDownload.status, 403, await sharedAvatarDownload.text());
     const avatarDelete = await fetch(`${baseUrl}/files/${avatarFileId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
@@ -224,11 +439,59 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     assert.equal(avatarStillPresent.rowCount, 1, 'generic file deletion must not bypass chat-avatar controls');
 
     await pool.query('UPDATE public.chats SET avatar_path = NULL WHERE id = $1', [aclChatId]);
+    await pool.query('UPDATE public.users SET avatar_path = NULL WHERE id = $1', [userId]);
     const personalDelete = await fetch(`${baseUrl}/files/${avatarFileId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(personalDelete.status, 200, await personalDelete.text());
+  });
+
+  it('rechecks chat membership while listing chat and workspace media during revocation', async () => {
+    assert.ok(aclChatId);
+    await pool.query(
+      "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING",
+      [aclChatId, userId]
+    );
+    const workspace = await request('/workspaces', token, {
+      method: 'POST',
+      body: { name: `media_acl_${randomUUID().slice(0, 8)}`, color: '#2563eb' },
+    });
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.json));
+    aclWorkspaceId = Number(workspace.json.workspace.id);
+    const linkedChat = await request(`/workspaces/${aclWorkspaceId}/chats`, token, {
+      method: 'POST',
+      body: { chat_id: aclChatId },
+    });
+    assert.equal(linkedChat.status, 200, JSON.stringify(linkedChat.json));
+    const marker = `media_acl_revoke_${randomUUID()}`;
+    await pool.query(
+      'INSERT INTO public.messages (chat_id, sender_id, body) VALUES ($1, $2, $3)',
+      [aclChatId, userId, marker]
+    );
+
+    lockClient = await pool.connect();
+    await lockClient.query('BEGIN');
+    await lockClient.query(
+      'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+      [aclChatId, userId]
+    );
+    const chatMedia = request(`/chats/${aclChatId}/media`, token);
+    const workspaceMedia = request(`/workspaces/${aclWorkspaceId}/media`, token);
+    await waitForLockWait('chat-access-member-acl-lock', 2);
+    await lockClient.query(
+      'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+      [aclChatId, userId]
+    );
+    await lockClient.query('COMMIT');
+    lockClient.release();
+    lockClient = null;
+
+    const [chatResult, workspaceResult] = await Promise.all([chatMedia, workspaceMedia]);
+    assert.equal(chatResult.status, 403, JSON.stringify(chatResult.json));
+    assert.equal(workspaceResult.status, 200, JSON.stringify(workspaceResult.json));
+    assert.equal(workspaceResult.json.chat_count, 0);
+    assert.equal(workspaceResult.json.items.some((item: any) => String(item.body).includes(marker)), false);
   });
 
   it('returns 503 when authoritative attachment-reference checks fail during deletion', async () => {
@@ -251,6 +514,11 @@ describe('PostgreSQL file routes fail closed on database read failures', { skip:
     lockClient = await pool.connect();
     await lockClient.query('BEGIN');
     await lockClient.query('LOCK TABLE public.messages IN ACCESS EXCLUSIVE MODE');
+
+    const readResponse = await fetch(`${baseUrl}/files/${fileId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(readResponse.status, 503, await readResponse.text());
 
     const response = await fetch(`${baseUrl}/files/${fileId}`, {
       method: 'DELETE',

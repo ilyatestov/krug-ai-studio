@@ -27,6 +27,15 @@ export interface WikiRevisionRow {
   created_at: string;
 }
 
+export interface WikiWorkspaceReadSnapshot {
+  status: 'workspace_missing' | 'forbidden' | 'page_missing' | 'ok';
+  workspaceName: string | null;
+  sysAdmin: boolean;
+  pages: WikiPageRow[];
+  page: WikiPageRow | null;
+  revisions: WikiRevisionRow[];
+}
+
 export class WikiRepositoryActionError extends Error {
   readonly statusCode: number;
 
@@ -114,6 +123,27 @@ async function lockWorkspace(client: PoolClient, workspaceId: number): Promise<v
     [workspaceId]
   );
   if (result.rowCount !== 1) throw new WikiRepositoryActionError('Рабочее пространство не найдено', 404);
+}
+
+async function assertWorkspaceActor(client: PoolClient, workspaceId: number, actorUserId: number): Promise<{
+  role: string | null;
+  sysAdmin: boolean;
+}> {
+  const user = await client.query(
+    'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+    [actorUserId]
+  );
+  if (!user.rows[0] || Number(user.rows[0].is_active) !== 1) {
+    throw new WikiRepositoryActionError('Доступ запрещен', 403);
+  }
+  const sysAdmin = user.rows[0].role === 'admin';
+  if (sysAdmin) return { role: null, sysAdmin: true };
+  const member = await client.query(
+    'SELECT role FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE',
+    [workspaceId, actorUserId]
+  );
+  if (!member.rows[0]) throw new WikiRepositoryActionError('Нет доступа к этому рабочему пространству', 403);
+  return { role: String(member.rows[0].role), sysAdmin: false };
 }
 
 async function assertParentInWorkspace(
@@ -240,6 +270,133 @@ export async function listWikiPagesFromPostgres(workspaceId: number): Promise<Wi
   }
 }
 
+export async function readWikiWorkspaceSnapshotFromPostgres(input: {
+  workspaceId: number;
+  actorUserId: number;
+  pageId?: number;
+  includePages?: boolean;
+  includeRevisions?: boolean;
+}): Promise<WikiWorkspaceReadSnapshot> {
+  return inTransaction(async (client) => {
+    const workspace = await client.query(
+      'SELECT id, name FROM public.workspaces WHERE id = $1 FOR SHARE',
+      [input.workspaceId]
+    );
+    if (!workspace.rows[0]) {
+      return { status: 'workspace_missing', workspaceName: null, sysAdmin: false, pages: [], page: null, revisions: [] };
+    }
+
+    const user = await client.query(
+      'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+      [input.actorUserId]
+    );
+    if (!user.rows[0] || Number(user.rows[0].is_active) !== 1) {
+      return { status: 'forbidden', workspaceName: null, sysAdmin: false, pages: [], page: null, revisions: [] };
+    }
+
+    const sysAdmin = user.rows[0].role === 'admin';
+    if (!sysAdmin) {
+      const member = await client.query(
+        `SELECT role FROM public.workspace_members
+         WHERE workspace_id = $1 AND user_id = $2
+         /* wiki-read-member-acl-lock */
+         FOR SHARE`,
+        [input.workspaceId, input.actorUserId]
+      );
+      if (!member.rows[0]) {
+        return { status: 'forbidden', workspaceName: null, sysAdmin: false, pages: [], page: null, revisions: [] };
+      }
+    }
+
+    const pages = input.includePages
+      ? (await client.query(
+        `SELECT id, workspace_id, parent_id, title, content, linked_chat_ids_json, linked_task_ids_json,
+                version, created_by, updated_by, created_at, updated_at
+         FROM public.wiki_pages WHERE workspace_id = $1 ORDER BY title ASC, id ASC`,
+        [input.workspaceId]
+      )).rows.map(mapPage)
+      : [];
+    let page: WikiPageRow | null = null;
+    if (input.pageId !== undefined) {
+      page = pages.find((candidate) => candidate.id === input.pageId) ?? null;
+      if (!page) {
+        const pageResult = await client.query(
+          `SELECT id, workspace_id, parent_id, title, content, linked_chat_ids_json, linked_task_ids_json,
+                  version, created_by, updated_by, created_at, updated_at
+           FROM public.wiki_pages WHERE workspace_id = $1 AND id = $2`,
+          [input.workspaceId, input.pageId]
+        );
+        page = pageResult.rows[0] ? mapPage(pageResult.rows[0]) : null;
+      }
+      if (!page) {
+        return {
+          status: 'page_missing',
+          workspaceName: String(workspace.rows[0].name),
+          sysAdmin,
+          pages,
+          page: null,
+          revisions: [],
+        };
+      }
+    }
+
+    const revisions = input.includeRevisions && page
+      ? (await client.query(
+        `SELECT id, page_id, version, title, content, editor_id, created_at
+         FROM public.wiki_revisions WHERE page_id = $1 ORDER BY version DESC LIMIT $2`,
+        [page.id, MAX_REVISIONS_PER_PAGE]
+      )).rows.map(mapRevision)
+      : [];
+    return {
+      status: 'ok',
+      workspaceName: String(workspace.rows[0].name),
+      sysAdmin,
+      pages,
+      page,
+      revisions,
+    };
+  });
+}
+
+export async function listAccessibleWikiPagesForUserFromPostgres(
+  actorUserId: number
+): Promise<{ sysAdmin: boolean; pages: WikiPageRow[] }> {
+  return inTransaction(async (client) => {
+    const user = await client.query(
+      'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+      [actorUserId]
+    );
+    if (!user.rows[0] || Number(user.rows[0].is_active) !== 1) {
+      return { sysAdmin: false, pages: [] };
+    }
+
+    const sysAdmin = user.rows[0].role === 'admin';
+    const workspaceRows = sysAdmin
+      ? await client.query('SELECT id FROM public.workspaces ORDER BY id FOR SHARE')
+      : await client.query(
+        `SELECT workspace_id
+         FROM public.workspace_members
+         WHERE user_id = $1
+         /* wiki-search-workspace-acl-lock */
+         ORDER BY workspace_id
+         FOR SHARE`,
+        [actorUserId]
+      );
+    const workspaceIds = workspaceRows.rows.map((row) => Number(sysAdmin ? row.id : row.workspace_id));
+    if (workspaceIds.length === 0) return { sysAdmin, pages: [] };
+
+    const pageRows = await client.query(
+      `SELECT id, workspace_id, parent_id, title, content, linked_chat_ids_json, linked_task_ids_json,
+              version, created_by, updated_by, created_at, updated_at
+       FROM public.wiki_pages
+       WHERE workspace_id = ANY($1::int[])
+       ORDER BY workspace_id ASC, title ASC, id ASC`,
+      [workspaceIds]
+    );
+    return { sysAdmin, pages: pageRows.rows.map(mapPage) };
+  });
+}
+
 export async function getWikiPageFromPostgres(workspaceId: number, pageId: number): Promise<WikiPageRow | null> {
   try {
     const result = await pool.query(
@@ -265,6 +422,7 @@ export async function createWikiPageInPostgres(input: {
 }): Promise<WikiPageRow> {
   return inTransaction(async (client) => {
     await lockWorkspace(client, input.workspaceId);
+    await assertWorkspaceActor(client, input.workspaceId, input.actorUserId);
     await assertParentInWorkspace(client, input.workspaceId, input.parentId);
     const inserted = await client.query(
       `INSERT INTO public.wiki_pages
@@ -294,6 +452,7 @@ export async function updateWikiPageInPostgres(input: {
 }): Promise<WikiPageRow | null> {
   return inTransaction(async (client) => {
     await lockWorkspace(client, input.workspaceId);
+    await assertWorkspaceActor(client, input.workspaceId, input.actorUserId);
     const current = await client.query(
       'SELECT * FROM public.wiki_pages WHERE id = $1 AND workspace_id = $2 FOR UPDATE',
       [input.pageId, input.workspaceId]
@@ -315,14 +474,22 @@ export async function updateWikiPageInPostgres(input: {
   });
 }
 
-export async function deleteWikiPageFromPostgres(workspaceId: number, pageId: number): Promise<boolean> {
+export async function deleteWikiPageFromPostgres(
+  workspaceId: number,
+  pageId: number,
+  actorUserId: number
+): Promise<boolean> {
   return inTransaction(async (client) => {
     await lockWorkspace(client, workspaceId);
+    const access = await assertWorkspaceActor(client, workspaceId, actorUserId);
     const page = await client.query(
-      'SELECT parent_id FROM public.wiki_pages WHERE id = $1 AND workspace_id = $2 FOR UPDATE',
+      'SELECT parent_id, created_by FROM public.wiki_pages WHERE id = $1 AND workspace_id = $2 FOR UPDATE',
       [pageId, workspaceId]
     );
     if (!page.rows[0]) return false;
+    if (!access.sysAdmin && access.role !== 'owner' && access.role !== 'admin' && Number(page.rows[0].created_by) !== actorUserId) {
+      throw new WikiRepositoryActionError('Удалить страницу может автор или администратор пространства', 403);
+    }
     await client.query(
       'UPDATE public.wiki_pages SET parent_id = $3 WHERE workspace_id = $1 AND parent_id = $2',
       [workspaceId, pageId, page.rows[0].parent_id ?? null]
@@ -365,6 +532,7 @@ export async function restoreWikiRevisionInPostgres(input: {
 }): Promise<WikiPageRow | null> {
   return inTransaction(async (client) => {
     await lockWorkspace(client, input.workspaceId);
+    await assertWorkspaceActor(client, input.workspaceId, input.actorUserId);
     const pageResult = await client.query(
       'SELECT * FROM public.wiki_pages WHERE id = $1 AND workspace_id = $2 FOR UPDATE',
       [input.pageId, input.workspaceId]

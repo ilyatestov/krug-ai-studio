@@ -313,7 +313,11 @@ export async function createChatMessage(input: CreateChatMessageInput) {
   if (replyTo !== null) {
     let replyTarget = db.messages.get(replyTo);
     if (!replyTarget && isDbPersistenceActive()) {
-      replyTarget = (await fetchMessageByIdFromDb(replyTo)) ?? undefined;
+      const databaseReplyTarget = await fetchMessageByIdFromDb(replyTo);
+      if (databaseReplyTarget === undefined) {
+        throw new ChatActionError(503, 'Не удалось получить актуальное сообщение для ответа');
+      }
+      replyTarget = databaseReplyTarget ?? undefined;
     }
     if (!replyTarget || replyTarget.chat_id !== chatId || replyTarget.is_deleted) {
       throw new ChatActionError(400, 'Целевое сообщение для ответа не найдено в этом чате');

@@ -3,7 +3,17 @@ import { Router, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { getClientIp, requireAdmin, requireUser, type AuthenticatedRequest } from './auth.ts';
 import { isSystemAdmin } from './chatService.ts';
-import { fetchChatAndMembersFromDb, isChatMemberOrAdminFromDb, isDbPersistenceActive, listUserChatIdsFromDb } from './db/repository.ts';
+import {
+  fetchChatAndMembersFromDb,
+  fetchFileFromDb,
+  fetchMessageByIdFromDb,
+  getRecentAuthorizedChatMessagesFromDb,
+  isChatMemberOrAdminFromDb,
+  isDbPersistenceActive,
+  listUserChatIdsFromDb,
+} from './db/repository.ts';
+import { isPostgresWorkspacePersistenceActive } from './db/workspaceRepository.ts';
+import { listAccessibleWikiPagesForUserFromPostgres } from './db/wikiRepository.ts';
 import { isChatE2eeEnabled } from './e2ee.ts';
 import { decryptBuffer } from './fileService.ts';
 import { logAction } from './logging.ts';
@@ -461,14 +471,35 @@ aiRouter.post('/search', requireUser, async (req: AuthenticatedRequest, res: Res
     return;
   }
   const msgPool: MessageRecord[] = [];
-  for (const cid of memberChatIds) {
-    if (isChatE2eeEnabled(cid)) continue;
-    const msgs = getChatMessages(cid);
-    for (let i = msgs.length - 1; i >= 0 && msgPool.length < MAX_SEARCH_MSG_CANDIDATES * 3; i--) {
-      const m = msgs[i];
-      if (!m || m.is_deleted || isE2eeProtected(m)) continue;
-      if (String(m.body || '').trim().length < 3) continue;
-      msgPool.push(m);
+  if (isDbPersistenceActive()) {
+    try {
+      const authoritativeMessages = await getRecentAuthorizedChatMessagesFromDb(
+        userId,
+        MAX_SEARCH_MSG_CANDIDATES * 3
+      );
+      if (authoritativeMessages === null) {
+        throw new Error('PostgreSQL-authoritative chat reads are unavailable');
+      }
+      for (const message of authoritativeMessages) {
+        if (isChatE2eeEnabled(message.chat_id)) continue;
+        if (message.is_deleted || isE2eeProtected(message)) continue;
+        if (String(message.body || '').trim().length < 3) continue;
+        msgPool.push(message);
+      }
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить доступ к сообщениям чата' });
+      return;
+    }
+  } else {
+    for (const cid of memberChatIds) {
+      if (isChatE2eeEnabled(cid)) continue;
+      const msgs = getChatMessages(cid);
+      for (let i = msgs.length - 1; i >= 0 && msgPool.length < MAX_SEARCH_MSG_CANDIDATES * 3; i--) {
+        const m = msgs[i];
+        if (!m || m.is_deleted || isE2eeProtected(m)) continue;
+        if (String(m.body || '').trim().length < 3) continue;
+        msgPool.push(m);
+      }
     }
   }
   msgPool
@@ -489,10 +520,21 @@ aiRouter.post('/search', requireUser, async (req: AuthenticatedRequest, res: Res
     });
 
   // Strictly only wiki pages in workspaces the caller can access
-  const wikiPages = listAccessibleWikiPagesForUser(userId, sysAdmin)
+  let wikiPages: ReturnType<typeof listAccessibleWikiPagesForUser>;
+  if (isPostgresWorkspacePersistenceActive()) {
+    try {
+      wikiPages = (await listAccessibleWikiPagesForUserFromPostgres(userId)).pages;
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить доступ к страницам Wiki' });
+      return;
+    }
+  } else {
+    wikiPages = listAccessibleWikiPagesForUser(userId, sysAdmin);
+  }
+  const sortedWikiPages = wikiPages
     .sort((a, b) => Date.parse(b.updated_at || '') - Date.parse(a.updated_at || ''))
     .slice(0, MAX_SEARCH_WIKI_CANDIDATES);
-  for (const p of wikiPages) {
+  for (const p of sortedWikiPages) {
     const content = `${p.title}\n${p.content || ''}`.trim().slice(0, 800);
     candidates.push({
       kind: 'wiki',
@@ -540,7 +582,15 @@ aiRouter.post('/messages/:message_id/transcribe', requireUser, async (req: Authe
   if (!checkAiAccess(req, res, 'transcription')) return;
   const userId = req.userId!;
   const messageId = Number(req.params.message_id);
-  const msg = Number.isInteger(messageId) && messageId > 0 ? db.messages.get(messageId) : undefined;
+  let msg = Number.isInteger(messageId) && messageId > 0 ? db.messages.get(messageId) : undefined;
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
     return;
@@ -557,7 +607,15 @@ aiRouter.post('/messages/:message_id/transcribe', requireUser, async (req: Authe
     res.status(400).json({ detail: 'К сообщению не прикреплён аудиофайл' });
     return;
   }
-  const file = db.files.get(msg.file_id);
+  let file = db.files.get(msg.file_id);
+  if (isDbPersistenceActive()) {
+    const databaseFile = await fetchFileFromDb(msg.file_id);
+    if (databaseFile === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить аудиофайл из базы данных' });
+      return;
+    }
+    file = databaseFile ?? undefined;
+  }
   if (!file) {
     res.status(404).json({ detail: 'Аудиофайл не найден' });
     return;
@@ -611,7 +669,15 @@ aiRouter.post('/messages/:message_id/translate', requireUser, async (req: Authen
   if (!checkAiAccess(req, res, 'translation')) return;
   const userId = req.userId!;
   const messageId = Number(req.params.message_id);
-  const msg = Number.isInteger(messageId) && messageId > 0 ? db.messages.get(messageId) : undefined;
+  let msg = Number.isInteger(messageId) && messageId > 0 ? db.messages.get(messageId) : undefined;
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение не найдено' });
     return;

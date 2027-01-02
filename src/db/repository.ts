@@ -82,14 +82,21 @@ export {
 };
 export {
   deletePushSubscriptionInDb,
+  deleteFileWithAccessFromDb,
+  fetchFileWithReadAccessFromDb,
   fetchFileFromDb,
+  fetchPollByIdFromDb,
+  fetchPollVotesByUserFromDb,
+  getFileStorageQuotaWithAccessFromDb,
   fetchFilesByIdsFromDb,
   deleteExpiredFilesFromDb,
   getFileStorageUsageFromDb,
   getFileStorageGcStatsFromDb,
   listFilesFromDb,
+  listFilesWithAccessFromDb,
   hasActiveUserAvatarFileFromDb,
   getWikiTaskFromDb,
+  getRecentAuthorizedChatMessagesFromDb,
   isChatAdminFromDb,
   isChatMemberFromDb,
   isChatMemberOrAdminFromDb,
@@ -102,9 +109,12 @@ export {
   loadPushSubscriptionsFromDb,
   queryAuditLogFromDb,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
+  listChatMembersWithAccessFromDb,
   savePushSubscriptionInDb,
   searchChatMessagesInDb,
   searchGlobalMessagesInDb,
+  searchGlobalMessagesWithAccessFromDb,
   searchMessagesRussianFts,
 } from './repoReadQueries.ts';
 export {
@@ -1143,11 +1153,59 @@ export async function votePollTx(
   return setPollVotesForUser(pollId, userId, uniqueIds);
 }
 
-export async function closePollTx(poll: PollRecord, now = nowIso()): Promise<void> {
+export async function togglePollVoteTx(pollId: number, userId: number, optionId: number): Promise<number[]> {
+  if (isDbPersistenceActive()) {
+    const nextIds = await runDbTransaction((tx) => tx.togglePollVote(pollId, userId, optionId));
+    setPollVotesForUser(pollId, userId, nextIds);
+    return nextIds;
+  }
+  return [];
+}
+
+export async function enableChatE2eeTx(chatId: number, userId: number, onAuthorized?: () => void): Promise<void> {
+  if (!isDbPersistenceActive()) {
+    onAuthorized?.();
+    return;
+  }
+  await runDbTransaction(async (tx) => {
+    await tx.ensureChatAdminOrDirectMemberForE2ee(chatId, userId);
+    onAuthorized?.();
+  });
+}
+
+export async function isChatE2eeEnabledFromDb(chatId: number): Promise<boolean | null> {
+  if (!isDbPersistenceActive()) return null;
+  try {
+    return await runDbRead((tx) => tx.isChatE2eeEnabled(chatId));
+  } catch (error) {
+    console.error('Database E2EE state lookup failed:', error);
+    return null;
+  }
+}
+
+export async function closePollTx(poll: PollRecord, userId: number, now = nowIso()): Promise<void> {
   if (poll.is_closed) return;
   const candidate: PollRecord = { ...poll, is_closed: true, closed_at: now };
   if (isDbPersistenceActive()) {
-    await runDbTransaction((tx) => tx.upsertPoll(candidate));
+    await runDbTransaction(async (tx) => {
+      const livePoll = tx.findPollById ? await tx.findPollById(poll.id) : poll;
+      if (!livePoll) throw new DatabasePersistenceError('Опрос не найден', 404);
+      if (livePoll.is_closed) return;
+      const access = await tx.getChatPostAccessForShare?.(livePoll.chat_id, userId);
+      const allowed = Boolean(
+        access &&
+          access.isActiveUser &&
+          (access.isSystemAdmin ||
+          (access.isChatMember &&
+            (livePoll.creator_id === userId ||
+              access.memberRole === 'owner' ||
+              access.memberRole === 'admin')))
+      );
+      if (!allowed) {
+        throw new DatabasePersistenceError('Нет актуальных прав на закрытие опроса', 403);
+      }
+      await tx.upsertPoll({ ...candidate, chat_id: livePoll.chat_id, message_id: livePoll.message_id, creator_id: livePoll.creator_id });
+    });
   }
   poll.is_closed = true;
   poll.closed_at = now;
@@ -1172,12 +1230,13 @@ export async function persistFileWithQuotaAsync(
   file: FileRecord,
   storageKey: string | null,
   userQuotaBytes: number,
-  chatQuotaBytes: number
-): Promise<'inserted' | 'user_quota' | 'chat_quota'> {
+  chatQuotaBytes: number,
+  actorUserId: number
+): Promise<'inserted' | 'user_quota' | 'chat_quota' | 'unauthorized'> {
   if (!isDbPersistenceActive()) return 'inserted';
   return runDbTransaction(async (tx) => {
     if (tx.insertFileWithinQuota) {
-      return tx.insertFileWithinQuota(file, storageKey, userQuotaBytes, chatQuotaBytes, new Date());
+      return tx.insertFileWithinQuota(file, storageKey, userQuotaBytes, chatQuotaBytes, new Date(), actorUserId);
     }
     // Older custom test backends retain their historical in-memory precheck path.
     await tx.upsertFile(file, storageKey);
@@ -1431,14 +1490,15 @@ export async function ensureSendersLoadedFromDb(senderIds: number[]): Promise<vo
   await Promise.all(missing.map((id) => fetchUserByIdFromDb(id)));
 }
 
-export async function fetchMessageByIdFromDb(messageId: number): Promise<MessageRecord | null> {
+export async function fetchMessageByIdFromDb(messageId: number): Promise<MessageRecord | null | undefined> {
   if (!Number.isInteger(messageId) || messageId <= 0 || !isDbPersistenceActive()) return null;
   try {
     const msg = await runDbRead((ctx) => ctx.findMessageById(messageId));
     if (msg) mergeMessageIntoMemDb(msg);
     return msg;
-  } catch {
-    return null;
+  } catch (error) {
+    console.error('Database message lookup failed:', error);
+    return undefined;
   }
 }
 

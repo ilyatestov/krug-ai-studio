@@ -7,13 +7,11 @@ import {
   isChatMemberOrAdminFromDb,
   isDbPersistenceActive,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import {
-  getWorkspaceDetailFromPostgres,
-  getWorkspaceFromPostgres,
-  getWorkspaceRoleFromPostgres,
+  getAuthorizedWorkspaceDetailFromPostgres,
   isPostgresWorkspacePersistenceActive,
-  isSystemAdminFromPostgres,
 } from './db/workspaceRepository.ts';
 import { extractAllHttpUrls } from './linkPreview.ts';
 import {
@@ -83,22 +81,17 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
 
   if (isPostgresWorkspacePersistenceActive()) {
     try {
-      const [ws, role, sysAdmin] = await Promise.all([
-        getWorkspaceFromPostgres(wsId),
-        getWorkspaceRoleFromPostgres(wsId, userId),
-        isSystemAdminFromPostgres(userId),
-      ]);
-      if (!ws) {
+      const snapshot = await getAuthorizedWorkspaceDetailFromPostgres(wsId, userId);
+      if (snapshot.status === 'workspace_missing') {
         res.status(404).json({ detail: 'Рабочее пространство не найдено' });
         return;
       }
-      if (!role && !sysAdmin) {
+      if (snapshot.status === 'forbidden') {
         res.status(403).json({ detail: 'Нет доступа к этому рабочему пространству' });
         return;
       }
-      viewerIsSystemAdmin = sysAdmin;
-      const detail = await getWorkspaceDetailFromPostgres(wsId, userId);
-      linkedChatIds = (detail?.chats || []).map((c) => Number(c.chat_id)).filter((id) => id > 0);
+      viewerIsSystemAdmin = snapshot.isSystemAdmin;
+      linkedChatIds = (snapshot.workspace?.chats || []).map((c) => Number(c.chat_id)).filter((id) => id > 0);
     } catch {
       res.status(503).json({ detail: 'Сервис рабочих пространств временно недоступен' });
       return;
@@ -146,18 +139,24 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
       return;
     }
     if (!(databaseAccess ?? isChatMember(chatId, userId)) && !viewerIsSystemAdmin) continue;
-    accessibleChatCount += 1;
-
     const chatTitle = resolveChatTitleForViewer(chat, getChatMembers(chatId), userId) || `Чат #${chatId}`;
     let messages: MessageRecord[];
     if (isDbPersistenceActive()) {
       messages = [];
       let beforeId: number | null = null;
-      while (scannedMessageCount < MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) {
-        const pageLimit = Math.min(200, MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES - scannedMessageCount);
+      let accessRetained = true;
+      while (scannedMessageCount + messages.length < MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) {
+        const pageLimit = Math.min(200, MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES - scannedMessageCount - messages.length);
         let page: MessageRecord[] | null;
         try {
-          page = await queryChatMessagesFromDb({
+          const securePage = await queryChatMessagesWithAccessFromDb({
+            chatId, limit: pageLimit, beforeId, order: 'desc',
+          }, userId);
+          if (securePage && !securePage.allowed) {
+            accessRetained = false;
+            break;
+          }
+          page = securePage?.messages ?? await queryChatMessagesFromDb({
             chatId, limit: pageLimit, beforeId, order: 'desc',
           });
         } catch {
@@ -169,14 +168,16 @@ workspaceMediaRouter.get('/:workspace_id/media', requireUser, async (req: Authen
           return;
         }
         messages.push(...page);
-        scannedMessageCount += page.length;
         if (page.length > 0) beforeId = page[page.length - 1]!.id;
         if (page.length < pageLimit) break;
       }
+      if (!accessRetained) continue;
+      scannedMessageCount += messages.length;
       if (scannedMessageCount >= MAX_POSTGRES_WORKSPACE_MEDIA_MESSAGES) scanTruncated = true;
     } else {
       messages = getChatMessages(chatId);
     }
+    accessibleChatCount += 1;
 
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];

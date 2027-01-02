@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { getClientIp, requireAdmin, requireUser, sanitizeText, type AuthenticatedRequest } from './auth.ts';
 import { schedulePersistenceFlush } from './backup.ts';
-import { canPostInChat, ChatActionError, createChatMessage, ensureChatMemberAsync, getChatRole, isSystemAdmin, MAX_MESSAGE_LENGTH } from './chatService.ts';
+import { ChatActionError, createChatMessage, ensureChatAdminAsync, ensureChatMemberAsync, MAX_MESSAGE_LENGTH } from './chatService.ts';
 import { logAction } from './logging.ts';
-import { db, isChatMember, nowIso, type ChatTaskRecord } from './store.ts';
+import { db, nowIso, type ChatTaskRecord } from './store.ts';
 import { broadcastChat } from './ws.ts';
 import { resolvesToPrivateIp, validateWebhookUrl } from './webhooks.ts';
 
@@ -211,21 +211,16 @@ async function readResponseTextCapped(res: globalThis.Response, maxBytes: number
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function canManageChatBots(chatId: number, userId: number): boolean {
-  if (isSystemAdmin(userId)) return true;
-  const role = getChatRole(chatId, userId);
-  return role === 'owner' || role === 'admin';
-}
-
 export const botsRouter = Router();
 
-botsRouter.get('/', requireUser, (req: AuthenticatedRequest, res: Response) => {
+botsRouter.get('/', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   ensureBuiltinsSeeded();
   const chatIdRaw = req.query.chat_id !== undefined ? Number(req.query.chat_id) : null;
-  const chatId =
-    chatIdRaw !== null && Number.isInteger(chatIdRaw) && chatIdRaw > 0 && (isChatMember(chatIdRaw, req.userId!) || isSystemAdmin(req.userId!))
-      ? chatIdRaw
-      : undefined;
+  let chatId: number | undefined;
+  if (chatIdRaw !== null && Number.isInteger(chatIdRaw) && chatIdRaw > 0) {
+    if (!(await ensureChatMemberAsync(chatIdRaw, req.userId!, res))) return;
+    chatId = chatIdRaw;
+  }
   const items = Array.from(botsById.values()).map((b) => toPublicBot(b, chatId));
   res.json({ bots: items });
 });
@@ -375,10 +370,7 @@ botsRouter.post('/:id/install', requireUser, async (req: AuthenticatedRequest, r
     return;
   }
   if (!(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
-  if (!canManageChatBots(chatId, req.userId!)) {
-    res.status(403).json({ detail: 'Управлять ботами чата могут только владелец или администраторы' });
-    return;
-  }
+  if (!(await ensureChatAdminAsync(chatId, req.userId!, res))) return;
   let chatMap = installationsByChat.get(chatId);
   if (!chatMap) {
     chatMap = new Map<number, BotInstallation>();
@@ -394,10 +386,7 @@ botsRouter.delete('/:id/install/:chat_id', requireUser, async (req: Authenticate
   const id = Number(req.params.id);
   const chatId = Number(req.params.chat_id);
   if (!(await ensureChatMemberAsync(chatId, req.userId!, res))) return;
-  if (!canManageChatBots(chatId, req.userId!)) {
-    res.status(403).json({ detail: 'Управлять ботами чата могут только владелец или администраторы' });
-    return;
-  }
+  if (!(await ensureChatAdminAsync(chatId, req.userId!, res))) return;
   installationsByChat.get(chatId)?.delete(id);
   logAction(req.userId!, 'bot_uninstalled', `bot_id=${id} chat_id=${chatId}`, getClientIp(req));
   res.json({ installed: false });
@@ -413,10 +402,7 @@ botsRouter.post('/execute', requireUser, async (req: AuthenticatedRequest, res: 
   }
   if (!(await ensureChatMemberAsync(chatId, userId, res))) return;
   const chat = db.chats.get(chatId);
-  if (!canPostInChat(chat, userId)) {
-    res.status(403).json({ detail: 'Нет прав на отправку команд в этом чате' });
-    return;
-  }
+  if (chat?.kind === 'channel' && !(await ensureChatAdminAsync(chatId, userId, res))) return;
 
   const rawCmd = String(req.body?.command || '').trim().toLowerCase().replace(/^\/+/, '');
   const args = sanitizeText(String(req.body?.args || '')).slice(0, 1000);

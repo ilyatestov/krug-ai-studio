@@ -261,70 +261,124 @@ export async function getWorkspaceMemberIdsFromPostgres(workspaceId: number): Pr
 export async function getWorkspaceDetailFromPostgres(workspaceId: number, viewerId: number): Promise<WorkspaceDetail | null> {
   await ensureLegacySnapshotWorkspacesImported();
   try {
-    const summaryResult = await pool.query(
-      `${SUMMARY_SELECT}
-       LEFT JOIN public.workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = $2
-       WHERE w.id = $1
-       LIMIT 1`,
-      [workspaceId, viewerId]
-    );
-    const summaryRow = summaryResult.rows[0];
-    if (!summaryRow) return null;
-    const summary = normalizeSummary(summaryRow, await isSystemAdminFromPostgres(viewerId));
-    const [membersResult, chatsResult] = await Promise.all([
-      pool.query(
-        `SELECT wm.user_id, u.username, u.display_name, u.avatar_path, wm.role, wm.joined_at
-         FROM public.workspace_members wm
-         JOIN public.users u ON u.id = wm.user_id
-         WHERE wm.workspace_id = $1
-         ORDER BY CASE wm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.username ASC`,
-        [workspaceId]
-      ),
-      pool.query(
-        `SELECT c.id AS chat_id,
-                CASE
-                  WHEN c.kind = 'direct' AND member_stats.member_count = 1 AND member_stats.viewer_is_member THEN 'Избранное'
-                  WHEN c.kind = 'direct' AND member_stats.member_count = 2 AND member_stats.viewer_is_member
-                    THEN COALESCE(NULLIF(member_stats.peer_display_name, ''), member_stats.peer_username, c.title, 'Чат #' || c.id::text)
-                  ELSE COALESCE(c.title, 'Чат #' || c.id::text)
-                END AS title,
-                c.kind,
-                COALESCE(member_stats.viewer_is_member, false) AS is_member,
-                wc.added_by,
-                wc.added_at
-         FROM public.workspace_chats wc
-         JOIN public.chats c ON c.id = wc.chat_id
-         LEFT JOIN LATERAL (
-           SELECT COUNT(*)::int AS member_count,
-                  BOOL_OR(cm.user_id = $2) AS viewer_is_member,
-                  MAX(CASE WHEN cm.user_id <> $2 THEN u.display_name END) AS peer_display_name,
-                  MAX(CASE WHEN cm.user_id <> $2 THEN u.username END) AS peer_username
-           FROM public.chat_members cm
-           JOIN public.users u ON u.id = cm.user_id
-           WHERE cm.chat_id = c.id
-         ) member_stats ON true
-         WHERE wc.workspace_id = $1
-         ORDER BY title ASC, c.id ASC`,
-        [workspaceId, viewerId]
-      ),
-    ]);
-    return {
-      ...summary,
-      members: membersResult.rows.map((row) => ({
-        user_id: Number(row.user_id), username: String(row.username),
-        display_name: row.display_name === null ? null : String(row.display_name),
-        avatar_path: row.avatar_path === null ? null : String(row.avatar_path),
-        role: row.role as WorkspaceRole, joined_at: new Date(row.joined_at).toISOString(),
-      })),
-      chats: chatsResult.rows.map((row) => ({
-        chat_id: Number(row.chat_id), title: String(row.title), kind: String(row.kind),
-        is_member: Boolean(row.is_member), added_by: Number(row.added_by),
-        added_at: new Date(row.added_at).toISOString(),
-      })),
-    };
+    const isAdmin = await isSystemAdminFromPostgres(viewerId);
+    return await transaction((client) => loadWorkspaceDetail(client, workspaceId, viewerId, isAdmin));
   } catch (error) {
     throw persistenceError(error);
   }
+}
+
+export interface WorkspaceDetailAccessSnapshot {
+  status: 'workspace_missing' | 'forbidden' | 'ok';
+  workspace: WorkspaceDetail | null;
+  isSystemAdmin: boolean;
+}
+
+export async function getAuthorizedWorkspaceDetailFromPostgres(
+  workspaceId: number,
+  viewerId: number
+): Promise<WorkspaceDetailAccessSnapshot> {
+  await ensureLegacySnapshotWorkspacesImported();
+  return transaction(async (client) => {
+    const workspace = await client.query(
+      'SELECT id FROM public.workspaces WHERE id = $1 FOR SHARE',
+      [workspaceId]
+    );
+    if (!workspace.rows[0]) return { status: 'workspace_missing', workspace: null, isSystemAdmin: false };
+
+    const user = await client.query(
+      'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+      [viewerId]
+    );
+    if (!user.rows[0] || Number(user.rows[0].is_active) !== 1) {
+      return { status: 'forbidden', workspace: null, isSystemAdmin: false };
+    }
+
+    const isAdmin = user.rows[0].role === 'admin';
+    if (!isAdmin) {
+      const membership = await client.query(
+        `SELECT role FROM public.workspace_members
+         WHERE workspace_id = $1 AND user_id = $2
+         /* workspace-detail-member-acl-lock */
+         FOR SHARE`,
+        [workspaceId, viewerId]
+      );
+      if (!membership.rows[0]) return { status: 'forbidden', workspace: null, isSystemAdmin: false };
+    }
+
+    return {
+      status: 'ok',
+      workspace: await loadWorkspaceDetail(client, workspaceId, viewerId, isAdmin),
+      isSystemAdmin: isAdmin,
+    };
+  });
+}
+
+async function loadWorkspaceDetail(
+  client: PoolClient,
+  workspaceId: number,
+  viewerId: number,
+  isAdmin: boolean
+): Promise<WorkspaceDetail | null> {
+  const summaryResult = await client.query(
+    `${SUMMARY_SELECT}
+     LEFT JOIN public.workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = $2
+     WHERE w.id = $1
+     LIMIT 1`,
+    [workspaceId, viewerId]
+  );
+  const summaryRow = summaryResult.rows[0];
+  if (!summaryRow) return null;
+  const summary = normalizeSummary(summaryRow, isAdmin);
+  const membersResult = await client.query(
+    `SELECT wm.user_id, u.username, u.display_name, u.avatar_path, wm.role, wm.joined_at
+     FROM public.workspace_members wm
+     JOIN public.users u ON u.id = wm.user_id
+     WHERE wm.workspace_id = $1
+     ORDER BY CASE wm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.username ASC`,
+    [workspaceId]
+  );
+  const chatsResult = await client.query(
+    `SELECT c.id AS chat_id,
+            CASE
+              WHEN c.kind = 'direct' AND member_stats.member_count = 1 AND member_stats.viewer_is_member THEN 'Избранное'
+              WHEN c.kind = 'direct' AND member_stats.member_count = 2 AND member_stats.viewer_is_member
+                THEN COALESCE(NULLIF(member_stats.peer_display_name, ''), member_stats.peer_username, c.title, 'Чат #' || c.id::text)
+              ELSE COALESCE(c.title, 'Чат #' || c.id::text)
+            END AS title,
+            c.kind,
+            COALESCE(member_stats.viewer_is_member, false) AS is_member,
+            wc.added_by,
+            wc.added_at
+     FROM public.workspace_chats wc
+     JOIN public.chats c ON c.id = wc.chat_id
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS member_count,
+              BOOL_OR(cm.user_id = $2) AS viewer_is_member,
+              MAX(CASE WHEN cm.user_id <> $2 THEN u.display_name END) AS peer_display_name,
+              MAX(CASE WHEN cm.user_id <> $2 THEN u.username END) AS peer_username
+       FROM public.chat_members cm
+       JOIN public.users u ON u.id = cm.user_id
+       WHERE cm.chat_id = c.id
+     ) member_stats ON true
+     WHERE wc.workspace_id = $1
+     ORDER BY title ASC, c.id ASC`,
+    [workspaceId, viewerId]
+  );
+  return {
+    ...summary,
+    members: membersResult.rows.map((row) => ({
+      user_id: Number(row.user_id), username: String(row.username),
+      display_name: row.display_name === null ? null : String(row.display_name),
+      avatar_path: row.avatar_path === null ? null : String(row.avatar_path),
+      role: row.role as WorkspaceRole, joined_at: new Date(row.joined_at).toISOString(),
+    })),
+    chats: chatsResult.rows.map((row) => ({
+      chat_id: Number(row.chat_id), title: String(row.title), kind: String(row.kind),
+      is_member: Boolean(row.is_member), added_by: Number(row.added_by),
+      added_at: new Date(row.added_at).toISOString(),
+    })),
+  };
 }
 
 interface LockedWorkspaceActor {

@@ -11,7 +11,7 @@ import {
   getTaskChatAccessFromPostgres,
   isChatTaskAssigneeMemberInPostgres,
   isPostgresTaskPersistenceActive,
-  listChatTasksFromPostgres,
+  listChatTasksForActorFromPostgres,
   updateChatTaskInPostgres,
   TaskRepositoryActionError,
 } from './db/taskRepository.ts';
@@ -141,7 +141,7 @@ tasksRouter.get('/:chat_id/tasks', requireUser, async (req: AuthenticatedRequest
   if (!access) return;
   try {
     if (access.dbMode) {
-      res.json(await listChatTasksFromPostgres(chatId));
+      res.json(await listChatTasksForActorFromPostgres(chatId, req.userId!));
       return;
     }
     res.json(getChatTaskList(chatId));
@@ -211,7 +211,7 @@ tasksRouter.post('/:chat_id/tasks', requireUser, async (req: AuthenticatedReques
       const created = await createChatTaskInPostgres({
         chatId, title, createdBy: userId, assigneeId: rawAssignee, dueDate, now,
       });
-      const summary = await listChatTasksFromPostgres(chatId);
+      const summary = await listChatTasksForActorFromPostgres(chatId, userId);
       const task = summary.tasks.find((item) => item.id === created.id);
       if (!task) {
         res.status(404).json({ detail: 'Задача не найдена' });
@@ -257,9 +257,9 @@ tasksRouter.put('/:chat_id/tasks/:task_id', requireUser, async (req: Authenticat
   let task: ChatTaskRecord | undefined;
   if (dbMode) {
     try {
-      task = (await listChatTasksFromPostgres(chatId)).tasks.find((item) => item.id === taskId);
+      task = (await listChatTasksForActorFromPostgres(chatId, userId)).tasks.find((item) => item.id === taskId);
     } catch (error) {
-      if (!sendPersistenceError(error, res)) throw error;
+      if (!sendTaskActionError(error, res) && !sendPersistenceError(error, res)) throw error;
       return;
     }
   } else {
@@ -328,7 +328,7 @@ tasksRouter.put('/:chat_id/tasks/:task_id', requireUser, async (req: Authenticat
         res.status(404).json({ detail: 'Задача не найдена' });
         return;
       }
-      const summary = await listChatTasksFromPostgres(chatId);
+      const summary = await listChatTasksForActorFromPostgres(chatId, userId);
       const enriched = summary.tasks.find((item) => item.id === taskId);
       if (!enriched) {
         res.status(404).json({ detail: 'Задача не найдена' });
@@ -368,9 +368,9 @@ tasksRouter.delete('/:chat_id/tasks/:task_id', requireUser, async (req: Authenti
   let task: ChatTaskRecord | undefined;
   if (dbMode) {
     try {
-      task = (await listChatTasksFromPostgres(chatId)).tasks.find((item) => item.id === taskId);
+      task = (await listChatTasksForActorFromPostgres(chatId, userId)).tasks.find((item) => item.id === taskId);
     } catch (error) {
-      if (!sendPersistenceError(error, res)) throw error;
+      if (!sendTaskActionError(error, res) && !sendPersistenceError(error, res)) throw error;
       return;
     }
   } else {
@@ -399,7 +399,7 @@ tasksRouter.delete('/:chat_id/tasks/:task_id', requireUser, async (req: Authenti
         res.status(404).json({ detail: 'Задача не найдена' });
         return;
       }
-      const summary = await listChatTasksFromPostgres(chatId);
+      const summary = await listChatTasksForActorFromPostgres(chatId, userId);
       broadcastChat(chatId, { event: 'tasks_updated', chat_id: chatId, stats: summary.stats }, 0);
       logAction(userId, 'task_deleted', `chat_id=${chatId} task_id=${taskId}`, getClientIp(req));
       res.json({ message: 'Задача удалена', stats: summary.stats });

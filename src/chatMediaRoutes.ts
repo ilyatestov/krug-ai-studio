@@ -5,12 +5,14 @@ import { schedulePersistenceFlush } from './backup.ts';
 import {
   DatabasePersistenceError,
   fetchFileFromDb,
+  fetchMessageByIdFromDb,
   fetchUserByIdFromDb,
   isChatMemberOrAdminFromDb,
   isDbPersistenceActive,
   persistChatAsync,
   persistChatMemberAsync,
   queryChatMessagesFromDb,
+  queryChatMessagesWithAccessFromDb,
 } from './db/repository.ts';
 import {
   cleanupTempFile,
@@ -113,7 +115,15 @@ chatMediaRouter.post('/:chat_id/pin', requireUser, async (req: AuthenticatedRequ
     return;
   }
 
-  const msg = db.messages.get(messageId);
+  let msg = db.messages.get(messageId);
+  if (isDbPersistenceActive()) {
+    const databaseMessage = await fetchMessageByIdFromDb(messageId);
+    if (databaseMessage === undefined) {
+      res.status(503).json({ detail: 'Не удалось получить актуальное сообщение из базы данных' });
+      return;
+    }
+    msg = databaseMessage ?? undefined;
+  }
   if (!msg || msg.chat_id !== chatId || msg.is_deleted) {
     res.status(404).json({ detail: 'Сообщение для закрепления не найдено в этом чате' });
     return;
@@ -300,7 +310,17 @@ chatMediaRouter.get('/:chat_id/media', requireUser, async (req: AuthenticatedReq
       const pageLimit = Math.min(200, maxScan - scanned);
       let page: MessageRecord[] | null;
       try {
-        page = await queryChatMessagesFromDb({
+        const securePage = await queryChatMessagesWithAccessFromDb({
+          chatId,
+          limit: pageLimit,
+          beforeId: beforeMessageId,
+          order: 'desc',
+        }, userId);
+        if (securePage && !securePage.allowed) {
+          res.status(403).json({ detail: 'Доступ запрещен' });
+          return;
+        }
+        page = securePage?.messages ?? await queryChatMessagesFromDb({
           chatId,
           limit: pageLimit,
           beforeId: beforeMessageId,
@@ -320,7 +340,17 @@ chatMediaRouter.get('/:chat_id/media', requireUser, async (req: AuthenticatedReq
       if (page.length < pageLimit) break;
       if (scanned >= maxScan) {
         try {
-          const nextPage = await queryChatMessagesFromDb({
+          const secureNextPage = await queryChatMessagesWithAccessFromDb({
+            chatId,
+            limit: 1,
+            beforeId: beforeMessageId,
+            order: 'desc',
+          }, userId);
+          if (secureNextPage && !secureNextPage.allowed) {
+            res.status(403).json({ detail: 'Доступ запрещен' });
+            return;
+          }
+          const nextPage = secureNextPage?.messages ?? await queryChatMessagesFromDb({
             chatId,
             limit: 1,
             beforeId: beforeMessageId,

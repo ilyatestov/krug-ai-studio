@@ -1,6 +1,7 @@
 import { Router, type Response } from 'express';
 import { requireUser, type AuthenticatedRequest } from './auth.ts';
 import { ensureChatMemberAsync, MAX_MESSAGE_LENGTH } from './chatService.ts';
+import { isDbPersistenceActive, listUserChatIdsFromDb } from './db/repository.ts';
 import { isChatMember, nowIso } from './store.ts';
 import { sendToUser } from './ws.ts';
 
@@ -39,8 +40,23 @@ export function getUserDrafts(userId: number): UserDraftRecord[] {
 
 export const draftsRouter = Router();
 
-draftsRouter.get('/drafts', requireUser, (req: AuthenticatedRequest, res: Response) => {
+draftsRouter.get('/drafts', requireUser, async (req: AuthenticatedRequest, res: Response) => {
   const userId = req.userId!;
+  if (isDbPersistenceActive()) {
+    try {
+      const ids = await listUserChatIdsFromDb(userId);
+      if (ids === null) {
+        res.status(503).json({ detail: 'Не удалось проверить доступ к черновикам' });
+        return;
+      }
+      const allowed = new Set(ids);
+      res.json({ drafts: getUserDrafts(userId).filter((draft) => allowed.has(draft.chat_id)) });
+    } catch {
+      res.status(503).json({ detail: 'Не удалось проверить доступ к черновикам' });
+      return;
+    }
+    return;
+  }
   res.json({ drafts: getUserDrafts(userId) });
 });
 

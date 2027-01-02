@@ -161,6 +161,31 @@ describe('PostgreSQL scheduled messages persistence', { skip: !enabled }, () => 
     });
     assert.equal(overLimit.limitExceeded, true);
 
+    await pool.query(
+      "UPDATE public.chat_members SET role = 'member' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+    await assert.rejects(
+      createScheduledMessageInPostgres({
+        chatId,
+        senderId: userId,
+        body: 'Demoted channel schedule',
+        replyTo: null,
+        sendAt: futureA,
+        now,
+        maxPendingPerUserChat: 2,
+      }),
+      (error: unknown) => error instanceof DatabasePersistenceError && error.statusCode === 403
+    );
+    await assert.rejects(
+      claimScheduledMessageForSendNowFromPostgres(a.record.id, chatId, userId),
+      (error: unknown) => error instanceof DatabasePersistenceError && error.statusCode === 403
+    );
+    await pool.query(
+      "UPDATE public.chat_members SET role = 'owner' WHERE chat_id = $1 AND user_id = $2",
+      [chatId, userId]
+    );
+
     const listed = await listPendingScheduledForUserChatFromPostgres(chatId, userId);
     assert.deepEqual(listed.map((r) => r.id), [a.record.id, b.record.id]);
 

@@ -42,6 +42,25 @@ async function request(
   return { status: response.status, json, cacheControl: response.headers.get('cache-control') };
 }
 
+async function waitForLockWait(queryPattern: string, minimumCount = 1): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const waiting = await pool.query(
+      `SELECT pid FROM pg_stat_activity
+       WHERE datname = current_database()
+         AND state = 'active'
+         AND wait_event_type = 'Lock'
+         AND query ILIKE $1
+         AND pid <> pg_backend_pid()
+       LIMIT $2`,
+      [`%${queryPattern}%`, minimumCount]
+    );
+    if ((waiting.rowCount ?? 0) >= minimumCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`Timed out waiting for ${minimumCount} database lock wait(s) matching ${queryPattern}`);
+}
+
 async function registerUser(username: string): Promise<{ token: string; userId: number }> {
   const password = 'StrongPassword123!';
   const registered = await request('POST', '/auth/register', { body: { username, password } });
@@ -271,6 +290,34 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     assert.equal((await request('GET', `/workspaces/${workspaceId}/wiki`, { token: member.token })).status, 200);
     assert.equal((await request('GET', `/chats/${chatId}/messages`, { token: member.token })).status, 403);
 
+    const workspaceReadLockClient = await pool.connect();
+    try {
+      await workspaceReadLockClient.query('BEGIN');
+      await workspaceReadLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const workspaceReads = [
+        request('GET', `/workspaces/${workspaceId}`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/media`, { token: member.token }),
+      ];
+      await waitForLockWait('workspace-detail-member-acl-lock', workspaceReads.length);
+      await workspaceReadLockClient.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, member.userId]
+      );
+      await workspaceReadLockClient.query('COMMIT');
+      const revokedReads = await Promise.all(workspaceReads);
+      assert.deepEqual(revokedReads.map((result) => result.status), [403, 403]);
+    } finally {
+      await workspaceReadLockClient.query('ROLLBACK').catch(() => {});
+      workspaceReadLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
+
     const uploadedFile = await request('POST', '/files/upload', {
       token: owner.token,
       body: {
@@ -370,6 +417,36 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
       Number((event.participant as Record<string, unknown>)?.user_id) === member.userId
     );
 
+    const activeCallLockClient = await pool.connect();
+    try {
+      await activeCallLockClient.query('BEGIN');
+      await activeCallLockClient.query(
+        'SELECT user_id FROM public.chat_members WHERE chat_id = $1 AND user_id = $2 FOR UPDATE',
+        [chatId, member.userId]
+      );
+      const callReads = [
+        request('GET', `/chats/${chatId}/call`, { token: member.token }),
+        request('GET', '/calls/active', { token: member.token }),
+      ];
+      await waitForLockWait('chat-access-member-acl-lock', callReads.length);
+      await activeCallLockClient.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, member.userId]
+      );
+      await activeCallLockClient.query('COMMIT');
+      const [chatCall, activeCalls] = await Promise.all(callReads);
+      assert.equal(chatCall.status, 403, JSON.stringify(chatCall.json));
+      assert.equal(activeCalls.status, 200, JSON.stringify(activeCalls.json));
+      assert.equal(activeCalls.json.calls.some((call: any) => call.chat_id === chatId), false);
+    } finally {
+      await activeCallLockClient.query('ROLLBACK').catch(() => {});
+      activeCallLockClient.release();
+      await pool.query(
+        "INSERT INTO public.chat_members (chat_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (chat_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [chatId, member.userId]
+      );
+    }
+
     // Demoting a cached chat admin on another replica must take effect on HTTP admin routes.
     const promoteMember = await request(
       'PUT',
@@ -383,8 +460,70 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     );
     const revokedAdminMutation = await request('POST', `/chats/${chatId}/invite`, { token: member.token });
     assert.equal(revokedAdminMutation.status, 403, JSON.stringify(revokedAdminMutation.json));
+    const revokedE2eeAdminMutation = await request('POST', `/e2ee/chats/${chatId}/enable`, { token: member.token });
+    assert.equal(revokedE2eeAdminMutation.status, 403, JSON.stringify(revokedE2eeAdminMutation.json));
+    const memberDevice = await request('POST', '/e2ee/devices', {
+      token: member.token,
+      body: {
+        label: 'Removed member device',
+        public_jwk: { kty: 'EC', crv: 'P-256', x: 'A'.repeat(43), y: 'B'.repeat(43) },
+      },
+    });
+    assert.equal(memberDevice.status, 200, JSON.stringify(memberDevice.json));
+    const ownerDevice = await request('POST', '/e2ee/devices', {
+      token: owner.token,
+      body: {
+        label: 'Owner device',
+        public_jwk: { kty: 'EC', crv: 'P-256', x: 'C'.repeat(43), y: 'D'.repeat(43) },
+      },
+    });
+    assert.equal(ownerDevice.status, 200, JSON.stringify(ownerDevice.json));
+    const e2eeEnabled = await request('POST', `/e2ee/chats/${chatId}/enable`, { token: owner.token });
+    assert.equal(e2eeEnabled.status, 200, JSON.stringify(e2eeEnabled.json));
+
+    const memberPoll = await request('POST', `/chats/${chatId}/polls`, {
+      token: member.token,
+      body: { question: `Membership race ${randomUUID()}`, options: ['Yes', 'No'] },
+    });
+    assert.equal(memberPoll.status, 200, JSON.stringify(memberPoll.json));
+    const pollCloseLockClient = await pool.connect();
+    try {
+      await pollCloseLockClient.query('BEGIN');
+      await pollCloseLockClient.query('SELECT id FROM public.polls WHERE id = $1 FOR UPDATE', [memberPoll.json.poll.id]);
+      const closePoll = request('POST', `/chats/${chatId}/polls/${memberPoll.json.poll.id}/close`, { token: member.token });
+      await waitForLockWait('SELECT id FROM public.polls WHERE id', 1);
+      await pollCloseLockClient.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, member.userId]
+      );
+      await pollCloseLockClient.query('COMMIT');
+      const closed = await closePoll;
+      assert.equal(closed.status, 403, JSON.stringify(closed.json));
+    } finally {
+      await pollCloseLockClient.query('ROLLBACK').catch(() => {});
+      pollCloseLockClient.release();
+    }
 
     await pool.query('DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2', [chatId, member.userId]);
+
+    const currentE2eeKeys = await request('GET', `/e2ee/chats/${chatId}/keys`, { token: owner.token });
+    assert.equal(currentE2eeKeys.status, 200, JSON.stringify(currentE2eeKeys.json));
+    assert.equal(currentE2eeKeys.json.participants.some((participant: any) => participant.user_id === member.userId), false);
+    const staleEnvelope = await request('PUT', `/e2ee/chats/${chatId}/key-envelopes`, {
+      token: owner.token,
+      body: {
+        from_device_id: ownerDevice.json.device.id,
+        envelopes: [{
+          to_user_id: member.userId,
+          to_device_id: memberDevice.json.device.id,
+          ephemeral_pub_jwk: { kty: 'EC', crv: 'P-256', x: 'E'.repeat(43), y: 'F'.repeat(43) },
+          iv: 'G'.repeat(16),
+          ct: 'H'.repeat(32),
+        }],
+      },
+    });
+    assert.equal(staleEnvelope.status, 200, JSON.stringify(staleEnvelope.json));
+    assert.equal(staleEnvelope.json.stored, 0);
 
     // HTTP chat routes must not trust a stale positive membership cache after revocation.
     const revokedHttpRead = await request('GET', `/chats/${chatId}/messages`, { token: member.token });
@@ -661,6 +800,71 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
     assert.equal(wikiMarkdownExport.status, 200, JSON.stringify(wikiMarkdownExport.json));
     assert.match(wikiMarkdownExport.json?.raw ?? '', /ACL boundary v2/);
 
+    const wikiReadLockClient = await pool.connect();
+    try {
+      await wikiReadLockClient.query('BEGIN');
+      await wikiReadLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const wikiReads = [
+        request('GET', `/workspaces/${workspaceId}/wiki`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/export?format=json`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}/export?format=json`, { token: member.token }),
+        request('GET', `/workspaces/${workspaceId}/wiki/${wikiPageId}/revisions`, { token: member.token }),
+      ];
+      await waitForLockWait('wiki-read-member-acl-lock', wikiReads.length);
+      await wikiReadLockClient.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, member.userId]
+      );
+      await wikiReadLockClient.query('COMMIT');
+      const revokedReads = await Promise.all(wikiReads);
+      assert.deepEqual(revokedReads.map((result) => result.status), [403, 403, 403, 403, 403]);
+    } finally {
+      await wikiReadLockClient.query('ROLLBACK').catch(() => {});
+      wikiReadLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
+
+    const wikiWriteLockClient = await pool.connect();
+    try {
+      await wikiWriteLockClient.query('BEGIN');
+      await wikiWriteLockClient.query(
+        'SELECT user_id FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE',
+        [workspaceId, member.userId]
+      );
+      const revokeMember = request('DELETE', `/workspaces/${workspaceId}/members/${member.userId}`, {
+        token: owner.token,
+      });
+      await waitForLockWait('workspace_members');
+      const revokedMemberWrite = request('PUT', `/workspaces/${workspaceId}/wiki/${wikiPageId}`, {
+        token: member.token,
+        body: { content: 'must not update after workspace access is revoked' },
+      });
+      await waitForLockWait('FROM public.workspaces WHERE id');
+      await wikiWriteLockClient.query('COMMIT');
+      const [revokeResult, writeResult] = await Promise.all([revokeMember, revokedMemberWrite]);
+      assert.equal(revokeResult.status, 200, JSON.stringify(revokeResult.json));
+      assert.equal(writeResult.status, 403, JSON.stringify(writeResult.json));
+      const pageAfterRevokedWrite = await pool.query(
+        'SELECT content FROM public.wiki_pages WHERE id = $1',
+        [wikiPageId]
+      );
+      assert.equal(pageAfterRevokedWrite.rows[0]?.content, 'Workspace-only page updated');
+    } finally {
+      await wikiWriteLockClient.query('ROLLBACK').catch(() => {});
+      wikiWriteLockClient.release();
+      await pool.query(
+        "INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        [workspaceId, member.userId]
+      );
+    }
+
     const restoredWikiPage = await request(
       'POST',
       `/workspaces/${workspaceId}/wiki/${wikiPageId}/revisions/${originalWikiRevisionId}/restore`,
@@ -832,5 +1036,162 @@ describe('PostgreSQL-backed organization HTTP routes', { skip: !enabled }, () =>
 
     assert.equal((await request('DELETE', `/orgs/${organizationId}`, { token: successor.token })).status, 200);
     assert.equal((await request('GET', `/orgs/${organizationId}`, { token: owner.token })).status, 404);
+  });
+
+  it('uses live PostgreSQL workspace access when AI search indexes Wiki pages', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const admin = await registerUser(`ai_admin_${suffix}`);
+    const owner = await registerUser(`ai_owner_${suffix}`);
+    const marker = `ai_private_wiki_${randomUUID()}`;
+    const chatMarker = `ai_private_chat_${randomUUID()}`;
+    let workspaceId = 0;
+    let chatId = 0;
+    const userIds = [admin.userId, owner.userId];
+    const { db: store } = await import('../src/store.ts');
+    const wiki = await import('../src/wiki.ts');
+    const wikiBefore = wiki.exportWikiSnapshotFromMemory();
+    const ai = await import('../src/ai.ts');
+    const seenEmbedTexts: string[] = [];
+    try {
+      await pool.query("UPDATE public.users SET role = 'admin' WHERE id = $1", [admin.userId]);
+      const cachedAdmin = store.users.get(admin.userId);
+      assert.ok(cachedAdmin);
+      cachedAdmin.role = 'admin';
+      ai.setAiRunnerForTests({
+        async generateText({ input }) { return input; },
+        async embedTexts({ texts }) {
+          seenEmbedTexts.push(...texts);
+          return texts.map(() => [1, 0]);
+        },
+        async transcribeAudio() { return ''; },
+      });
+
+      const policy = await request('PUT', '/ai/admin/policy', {
+        token: admin.token,
+        body: { enabled: true, semantic_search_enabled: true },
+      });
+      assert.equal(policy.status, 200, JSON.stringify(policy.json));
+      const consent = await request('PUT', '/ai/consent', { token: owner.token, body: { opt_in: true } });
+      assert.equal(consent.status, 200, JSON.stringify(consent.json));
+
+      const workspace = await request('POST', '/workspaces', {
+        token: owner.token, body: { name: `AI Wiki ACL ${suffix}`, color: '#2563eb' },
+      });
+      assert.equal(workspace.status, 200, JSON.stringify(workspace.json));
+      workspaceId = Number(workspace.json.workspace.id);
+      const createdPage = await request('POST', `/workspaces/${workspaceId}/wiki`, {
+        token: owner.token, body: { title: `Private ${suffix}`, content: marker },
+      });
+      assert.equal(createdPage.status, 200, JSON.stringify(createdPage.json));
+      const createdChat = await request('POST', '/chats', {
+        token: owner.token,
+        body: { kind: 'group', title: `AI private chat ${suffix}`, member_ids: [] },
+      });
+      assert.equal(createdChat.status, 200, JSON.stringify(createdChat.json));
+      chatId = Number(createdChat.json.id);
+      const postedChatMessage = await request('POST', `/chats/${chatId}/messages`, {
+        token: owner.token, body: { body: chatMarker, msg_type: 'text' },
+      });
+      assert.equal(postedChatMessage.status, 200, JSON.stringify(postedChatMessage.json));
+      const { listWikiPagesFromPostgres } = await import('../src/db/wikiRepository.ts');
+      const [stalePage] = await listWikiPagesFromPostgres(workspaceId);
+      assert.ok(stalePage);
+      wiki.restoreWikiSnapshot({
+        pages: [[stalePage.id, stalePage]],
+        revisions: [],
+        pageSeq: stalePage.id,
+        revisionSeq: 0,
+      });
+
+      let cachedMembers = store.workspaceMembers.get(workspaceId);
+      if (!cachedMembers) {
+        cachedMembers = new Map();
+        store.workspaceMembers.set(workspaceId, cachedMembers);
+      }
+      cachedMembers.set(owner.userId, {
+        workspace_id: workspaceId,
+        user_id: owner.userId,
+        role: 'owner',
+        joined_at: new Date().toISOString(),
+      });
+
+      const beforeRevoke = await request('POST', '/ai/search', {
+        token: owner.token, body: { query: marker.slice(0, 16), limit: 10 },
+      });
+      assert.equal(beforeRevoke.status, 200, JSON.stringify(beforeRevoke.json));
+      assert.ok(beforeRevoke.json.results.some((result: any) =>
+        result.kind === 'wiki' && result.id === stalePage.id));
+      assert.ok(seenEmbedTexts.some((text) => text.includes(marker)));
+      assert.ok(seenEmbedTexts.some((text) => text.includes(chatMarker)));
+
+      await pool.query(
+        'DELETE FROM public.workspace_members WHERE workspace_id = $1 AND user_id = $2',
+        [workspaceId, owner.userId]
+      );
+      await pool.query(
+        'DELETE FROM public.chat_members WHERE chat_id = $1 AND user_id = $2',
+        [chatId, owner.userId]
+      );
+      assert.equal(cachedMembers.has(owner.userId), true, 'the test must preserve the stale local membership cache');
+      seenEmbedTexts.length = 0;
+      const afterRevoke = await request('POST', '/ai/search', {
+        token: owner.token, body: { query: marker.slice(0, 16), limit: 10 },
+      });
+      assert.equal(afterRevoke.status, 200, JSON.stringify(afterRevoke.json));
+      assert.equal(afterRevoke.json.results.some((result: any) =>
+        result.kind === 'wiki' && result.id === stalePage.id), false);
+      assert.equal(seenEmbedTexts.some((text) => text.includes(marker)), false);
+      assert.equal(seenEmbedTexts.some((text) => text.includes(chatMarker)), false);
+    } finally {
+      ai.resetAiForTests();
+      wiki.restoreWikiSnapshot(wikiBefore);
+      if (workspaceId > 0) await pool.query('DELETE FROM public.workspaces WHERE id = $1', [workspaceId]);
+      if (chatId > 0) await pool.query('DELETE FROM public.chats WHERE id = $1', [chatId]);
+      await pool.query('DELETE FROM public.chats WHERE created_by = ANY($1::int[])', [userIds]);
+      await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
+    }
+  });
+
+  it('denies organization detail reads when membership revocation races with the snapshot', async () => {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 12);
+    const owner = await registerUser(`org_owner_${suffix}`);
+    const member = await registerUser(`org_member_${suffix}`);
+    const userIds = [owner.userId, member.userId];
+    let organizationId = 0;
+    try {
+      const created = await request('POST', '/orgs', {
+        token: owner.token,
+        body: { name: `ACL org ${suffix}`, slug: `orgacl-${suffix}` },
+      });
+      assert.equal(created.status, 200, JSON.stringify(created.json));
+      organizationId = Number(created.json.organization.id);
+
+      const added = await request('POST', `/orgs/${organizationId}/members`, {
+        token: owner.token,
+        body: { user_id: member.userId, role: 'member' },
+      });
+      assert.equal(added.status, 200, JSON.stringify(added.json));
+
+      const lockClient = await pool.connect();
+      await lockClient.query('BEGIN');
+      await lockClient.query(
+        'SELECT role FROM public.organization_members WHERE organization_id = $1 AND user_id = $2 FOR UPDATE',
+        [organizationId, member.userId]
+      );
+      const detail = request('GET', `/orgs/${organizationId}`, { token: member.token });
+      await waitForLockWait('org-view-member-acl-lock');
+      await lockClient.query(
+        'DELETE FROM public.organization_members WHERE organization_id = $1 AND user_id = $2',
+        [organizationId, member.userId]
+      );
+      await lockClient.query('COMMIT');
+      lockClient.release();
+
+      const revokedDetail = await detail;
+      assert.equal(revokedDetail.status, 403, JSON.stringify(revokedDetail.json));
+    } finally {
+      if (organizationId > 0) await pool.query('DELETE FROM public.organizations WHERE id = $1', [organizationId]);
+      await pool.query('DELETE FROM public.users WHERE id = ANY($1::int[])', [userIds]);
+    }
   });
 });

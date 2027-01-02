@@ -36,6 +36,43 @@ function persistenceError(error: unknown): DatabasePersistenceError {
   });
 }
 
+async function assertScheduledChatAccess(
+  client: PoolClient,
+  chatId: number,
+  userId: number,
+  requireChannelPostAccess: boolean
+): Promise<void> {
+  const actor = await client.query(
+    'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+    [userId]
+  );
+  if (actor.rowCount !== 1 || Number(actor.rows[0].is_active) !== 1) {
+    throw new DatabasePersistenceError('Доступ запрещен', 403);
+  }
+  const chat = await client.query(
+    'SELECT kind FROM public.chats WHERE id = $1 FOR SHARE',
+    [chatId]
+  );
+  if (chat.rowCount !== 1) {
+    throw new DatabasePersistenceError('Чат не найден', 404);
+  }
+  const member = await client.query(
+    `SELECT role FROM public.chat_members
+     WHERE chat_id = $1 AND user_id = $2
+     /* scheduled-write-member-acl-lock */
+     FOR SHARE`,
+    [chatId, userId]
+  );
+  if (member.rowCount !== 1) {
+    throw new DatabasePersistenceError('Доступ запрещен', 403);
+  }
+  if (requireChannelPostAccess && String(chat.rows[0].kind) === 'channel' &&
+      String(actor.rows[0].role) !== 'admin' &&
+      !['owner', 'admin'].includes(String(member.rows[0].role))) {
+    throw new DatabasePersistenceError('В канале могут публиковать только администраторы', 403);
+  }
+}
+
 let legacyScheduledImportPromise: Promise<void> | null = null;
 
 async function ensureLegacySnapshotScheduledImported(): Promise<void> {
@@ -113,16 +150,24 @@ export async function listPendingScheduledForUserChatFromPostgres(
   userId: number
 ): Promise<ScheduledMessageRecord[]> {
   await ensureLegacySnapshotScheduledImported();
+  let client: PoolClient | undefined;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await assertScheduledChatAccess(client, chatId, userId, false);
+    const result = await client.query(
       `SELECT * FROM public.scheduled_messages
        WHERE chat_id = $1 AND sender_id = $2 AND status = 'pending'
        ORDER BY send_at ASC, id ASC`,
       [chatId, userId]
     );
+    await client.query('COMMIT');
     return result.rows.map(mapScheduledRow);
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     throw persistenceError(error);
+  } finally {
+    client?.release();
   }
 }
 
@@ -136,29 +181,52 @@ export async function getScheduledChatPostAccessFromPostgres(
   memberRole: string | null;
   userRole: string | null;
 }> {
+  let client: PoolClient | undefined;
   try {
-    const result = await pool.query(
-      `SELECT u.is_active, u.role AS user_role, c.kind AS chat_kind, cm.role AS member_role
-       FROM public.users u
-       LEFT JOIN public.chats c ON c.id = $1
-       LEFT JOIN public.chat_members cm ON cm.chat_id = $1 AND cm.user_id = u.id
-       WHERE u.id = $2
-       LIMIT 1`,
-      [chatId, userId]
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const actor = await client.query(
+      'SELECT role, is_active FROM public.users WHERE id = $1 FOR SHARE',
+      [userId]
     );
-    const row = result.rows[0];
-    if (!row) {
+    if (actor.rowCount !== 1 || Number(actor.rows[0].is_active) !== 1) {
+      await client.query('COMMIT');
       return { isActiveUser: false, isChatMember: false, chatKind: null, memberRole: null, userRole: null };
     }
+    const chat = await client.query(
+      'SELECT kind FROM public.chats WHERE id = $1 FOR SHARE',
+      [chatId]
+    );
+    if (chat.rowCount !== 1) {
+      await client.query('COMMIT');
+      return {
+        isActiveUser: true,
+        isChatMember: false,
+        chatKind: null,
+        memberRole: null,
+        userRole: String(actor.rows[0].role),
+      };
+    }
+    const member = await client.query(
+      `SELECT role FROM public.chat_members
+       WHERE chat_id = $1 AND user_id = $2
+       /* scheduled-member-acl-lock */
+       FOR SHARE`,
+      [chatId, userId]
+    );
+    await client.query('COMMIT');
     return {
-      isActiveUser: Number(row.is_active) === 1,
-      isChatMember: row.member_role !== null && row.member_role !== undefined,
-      chatKind: row.chat_kind === null || row.chat_kind === undefined ? null : String(row.chat_kind),
-      memberRole: row.member_role === null || row.member_role === undefined ? null : String(row.member_role),
-      userRole: row.user_role === null || row.user_role === undefined ? null : String(row.user_role),
+      isActiveUser: true,
+      isChatMember: member.rowCount === 1,
+      chatKind: String(chat.rows[0].kind),
+      memberRole: member.rowCount === 1 ? String(member.rows[0].role) : null,
+      userRole: String(actor.rows[0].role),
     };
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     throw persistenceError(error);
+  } finally {
+    client?.release();
   }
 }
 
@@ -176,6 +244,7 @@ export async function createScheduledMessageInPostgres(input: {
   try {
     client = await pool.connect();
     await client.query('BEGIN');
+    await assertScheduledChatAccess(client, input.chatId, input.senderId, true);
     // Serialize per (chat_id, sender_id) to enforce MAX_PENDING_PER_USER_CHAT atomically across replicas
     await client.query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [input.chatId, input.senderId]);
     const countRes = await client.query(
@@ -223,17 +292,25 @@ export async function updateScheduledMessageInPostgres(input: {
   if (input.sendAt !== undefined) add('send_at', input.sendAt);
   add('updated_at', input.now);
   values.push(input.id, input.chatId, input.senderId);
+  let client: PoolClient | undefined;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await assertScheduledChatAccess(client, input.chatId, input.senderId, false);
+    const result = await client.query(
       `UPDATE public.scheduled_messages
        SET ${sets.join(', ')}
        WHERE id = $${values.length - 2} AND chat_id = $${values.length - 1} AND sender_id = $${values.length} AND status = 'pending'
        RETURNING *`,
       values
     );
+    await client.query('COMMIT');
     return result.rows[0] ? mapScheduledRow(result.rows[0]) : null;
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     throw persistenceError(error);
+  } finally {
+    client?.release();
   }
 }
 
@@ -243,14 +320,22 @@ export async function deleteScheduledMessageFromPostgres(
   senderId: number
 ): Promise<boolean> {
   await ensureLegacySnapshotScheduledImported();
+  let client: PoolClient | undefined;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await assertScheduledChatAccess(client, chatId, senderId, false);
+    const result = await client.query(
       'DELETE FROM public.scheduled_messages WHERE id = $1 AND chat_id = $2 AND sender_id = $3 RETURNING id',
       [id, chatId, senderId]
     );
+    await client.query('COMMIT');
     return result.rowCount === 1;
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     throw persistenceError(error);
+  } finally {
+    client?.release();
   }
 }
 
@@ -262,8 +347,12 @@ export async function claimScheduledMessageForSendNowFromPostgres(
   await ensureLegacySnapshotScheduledImported();
   const claimToken = randomUUID();
   const now = new Date().toISOString();
+  let client: PoolClient | undefined;
   try {
-    const result = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await assertScheduledChatAccess(client, chatId, senderId, true);
+    const result = await client.query(
       `UPDATE public.scheduled_messages
        SET status = 'processing', claim_token = $4,
            lease_until = $5::timestamptz + interval '2 minutes',
@@ -272,9 +361,13 @@ export async function claimScheduledMessageForSendNowFromPostgres(
        RETURNING *`,
       [id, chatId, senderId, claimToken, now]
     );
+    await client.query('COMMIT');
     return result.rows[0] ? mapScheduledRow(result.rows[0]) : null;
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     throw persistenceError(error);
+  } finally {
+    client?.release();
   }
 }
 

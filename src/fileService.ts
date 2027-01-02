@@ -9,7 +9,7 @@ import { schedulePersistenceFlush } from './backup.ts';
 import { cacheDelete } from './cache.ts';
 import { getActiveEncryptionKeyId, getFileEncryptionKeyById } from './cryptoKeys.ts';
 import { allocateFileIdAsync, areAuthoritativePostgresReadsEnabled, deleteExpiredFilesFromDb, deleteFileAsync, deleteFileIfUnreferencedFromDb, isDbPersistenceActive, persistFileRotationAsync, persistFileWithQuotaAsync, processFileStorageGcBatchAsync, enqueueFileStorageGcAsync } from './db/repository.ts';
-import { getCustomDbBackendForTests } from './db/repoTypes.ts';
+import { DatabasePersistenceError, getCustomDbBackendForTests } from './db/repoTypes.ts';
 import { logAction } from './logging.ts';
 import {
   createEncryptedObjectWriteStream,
@@ -219,7 +219,8 @@ async function finalizeFileRecord(
       record,
       driver === 'memory' ? null : storageKey,
       getMaxUserStorageBytes(),
-      getMaxChatStorageBytes()
+      getMaxChatStorageBytes(),
+      userId
     );
   } catch (err) {
     // The transaction may have committed even if its acknowledgement was lost.
@@ -247,6 +248,9 @@ async function finalizeFileRecord(
           });
         });
       }
+    }
+    if (quotaResult === 'unauthorized') {
+      throw new DatabasePersistenceError('Доступ запрещен', 403);
     }
     if (quotaResult === 'user_quota') {
       logAction(userId, 'user_storage_quota_exceeded', `quota=${getMaxUserStorageBytes()} incoming=${size}`);

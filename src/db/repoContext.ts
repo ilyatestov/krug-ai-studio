@@ -73,13 +73,17 @@ async function lockNewAvatarReference(
   nextPath: string | null | undefined
 ): Promise<void> {
   if ((currentPath || null) === (nextPath || null)) return;
+  const currentFileId = extractAvatarFileId(currentPath);
   const fileId = extractAvatarFileId(nextPath);
+  const lockIds = Array.from(new Set([currentFileId, fileId].filter((id): id is number => id !== null)))
+    .sort((a, b) => a - b);
+  for (const id of lockIds) {
+    await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${id}`}))`);
+  }
   if (fileId === null) return;
 
-  // Serialize avatar references with orphan cleanup. The file-row key-share
-  // lock also prevents a concurrent FK-backed message attachment from racing
-  // a delete that already holds FOR UPDATE on the same file row.
-  await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`krug:avatar-file:${fileId}`}))`);
+  // Serialize avatar references with orphan cleanup and download ACL snapshots.
+  // The file-row key-share lock also synchronizes FK-backed attachments.
   const result = await exec.execute(sql`SELECT id FROM public.files WHERE id = ${fileId} FOR KEY SHARE`);
   if (!result.rows?.length) {
     throw new DatabasePersistenceError('Файл аватара не найден', 409);
@@ -173,6 +177,38 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
     async findChatById(chatId: number): Promise<ChatRecord | null> {
       const rows = await exec.select().from(chats).where(eq(chats.id, chatId)).limit(1);
       return rows[0] ? mapChatRow(rows[0]) : null;
+    },
+    async findPollById(pollId: number): Promise<PollRecord | null> {
+      const locked = await exec.execute(sql`
+        SELECT id FROM public.polls WHERE id = ${pollId} FOR UPDATE
+      `);
+      if (!locked.rows?.length) return null;
+      const rows = await exec.select().from(polls).where(eq(polls.id, pollId)).limit(1);
+      const row = rows[0];
+      if (!row) return null;
+      let options: Array<{ id: number; text: string }> = [];
+      try {
+        const parsed = JSON.parse(row.optionsJson);
+        if (Array.isArray(parsed)) {
+          options = parsed
+            .map((option) => ({ id: Number(option?.id), text: String(option?.text || '') }))
+            .filter((option) => Number.isInteger(option.id) && option.id > 0);
+        }
+      } catch {
+        options = [];
+      }
+      return {
+        id: Number(row.id),
+        chat_id: Number(row.chatId),
+        message_id: Number(row.messageId),
+        creator_id: Number(row.creatorId),
+        question: String(row.question),
+        options,
+        allows_multiple: Boolean(row.allowsMultiple),
+        is_closed: Boolean(row.isClosed),
+        created_at: new Date(row.createdAt).toISOString(),
+        closed_at: row.closedAt ? new Date(row.closedAt).toISOString() : null,
+      };
     },
     async listChatMembers(chatId: number): Promise<ChatMemberRecord[]> {
       const rows = await exec.select().from(chatMembers).where(eq(chatMembers.chatId, chatId)).orderBy(asc(chatMembers.id));
@@ -389,6 +425,46 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
         });
     },
     async replacePollVotes(pollId: number, userId: number, votes: PollVoteRecord[]): Promise<void> {
+      const pollResult = await exec.execute(sql`
+        SELECT p.chat_id, p.is_closed
+        FROM public.polls p
+        WHERE p.id = ${pollId}
+        FOR UPDATE
+      `);
+      const pollRow = pollResult.rows?.[0] as { chat_id?: number; is_closed?: number | boolean } | undefined;
+      if (!pollRow) throw new DatabasePersistenceError('Опрос не найден', 404);
+      if (Number(pollRow.is_closed) === 1) {
+        throw new DatabasePersistenceError('Голосование в этом опросе уже закрыто', 400);
+      }
+      const chatId = Number(pollRow.chat_id);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      if (actor.role !== 'admin') {
+        const memberResult = await exec.execute(sql`
+          SELECT 1
+          FROM public.chat_members
+          WHERE chat_id = ${chatId} AND user_id = ${userId}
+          /* poll-vote-member-acl-lock */
+          FOR SHARE
+        `);
+        if (!memberResult.rows?.length) {
+          throw new DatabasePersistenceError('Доступ запрещен', 403);
+        }
+      }
+      await exec.execute(sql`
+        SELECT option_id
+        FROM public.poll_votes
+        WHERE poll_id = ${pollId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
       await exec.delete(pollVotes).where(and(eq(pollVotes.pollId, pollId), eq(pollVotes.userId, userId)));
       if (votes.length > 0) {
         await exec
@@ -409,14 +485,33 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
       storageKey: string | null,
       userQuotaBytes: number,
       chatQuotaBytes: number,
-      now: Date
-    ): Promise<'inserted' | 'user_quota' | 'chat_quota'> {
+      now: Date,
+      actorUserId: number
+    ): Promise<'inserted' | 'user_quota' | 'chat_quota' | 'unauthorized'> {
       // All upload transactions acquire locks in the same order: user, then chat.
       // This serializes quota decisions across app replicas without a separate
       // quota-counter table that could drift from the files table.
       await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext('krug:file:user'), ${file.uploader_id})`);
       if (file.chat_id !== null) {
         await exec.execute(sql`SELECT pg_advisory_xact_lock(hashtext('krug:file:chat'), ${file.chat_id})`);
+      }
+
+      const actorRows = await exec.select({
+        role: users.role,
+        isActive: users.isActive,
+      }).from(users).where(eq(users.id, actorUserId)).for('share');
+      const actor = actorRows[0];
+      if (!actor || actor.isActive !== 1 || actorUserId !== file.uploader_id) return 'unauthorized';
+      if (file.chat_id !== null && actor.role !== 'admin') {
+        const memberships = await exec.select({ userId: chatMembers.userId })
+          .from(chatMembers)
+          .where(and(
+            eq(chatMembers.chatId, file.chat_id),
+            eq(chatMembers.userId, actorUserId)
+          ))
+          .for('share')
+          .limit(1);
+        if (memberships.length === 0) return 'unauthorized';
       }
 
       if (userQuotaBytes > 0) {
@@ -681,6 +776,124 @@ export function createDrizzleTxContext(exec: DrizzleExecutor): DbTxContext {
           }))
         )
         .onConflictDoNothing();
+    },
+    async togglePollVote(pollId: number, userId: number, optionId: number): Promise<number[]> {
+      const pollResult = await exec.execute(sql`
+        SELECT p.chat_id, p.is_closed, p.allows_multiple
+        FROM public.polls p
+        WHERE p.id = ${pollId}
+        FOR UPDATE
+      `);
+      const pollRow = pollResult.rows?.[0] as {
+        chat_id?: number;
+        is_closed?: number | boolean;
+        allows_multiple?: number | boolean;
+      } | undefined;
+      if (!pollRow) throw new DatabasePersistenceError('Опрос не найден', 404);
+      if (Number(pollRow.is_closed) === 1) {
+        throw new DatabasePersistenceError('Голосование в этом опросе уже закрыто', 400);
+      }
+      const chatId = Number(pollRow.chat_id);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      let memberRole: string | null = null;
+      if (actor.role !== 'admin') {
+        const memberResult = await exec.execute(sql`
+        SELECT role
+        FROM public.chat_members
+        WHERE chat_id = ${chatId} AND user_id = ${userId}
+        FOR SHARE
+        `);
+        memberRole = (memberResult.rows?.[0] as { role?: string } | undefined)?.role ?? null;
+        if (!memberRole) throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+
+      const voteResult = await exec.execute(sql`
+        SELECT option_id
+        FROM public.poll_votes
+        WHERE poll_id = ${pollId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
+      const current = new Set(
+        (voteResult.rows || []).map((row) => Number((row as { option_id: number }).option_id))
+      );
+      const next = new Set<number>();
+      if (Number(pollRow.allows_multiple) === 1) {
+        for (const currentOptionId of current) next.add(currentOptionId);
+        if (next.has(optionId)) next.delete(optionId);
+        else next.add(optionId);
+      } else {
+        next.add(optionId);
+        if (current.size === 1 && current.has(optionId)) next.clear();
+      }
+
+      await exec.delete(pollVotes).where(and(eq(pollVotes.pollId, pollId), eq(pollVotes.userId, userId)));
+      const nextIds = Array.from(next);
+      if (nextIds.length > 0) {
+        await exec.insert(pollVotes).values(
+        nextIds.map((id) => ({
+          pollId,
+          userId,
+          optionId: id,
+          createdAt: new Date(),
+        }))
+        ).onConflictDoNothing();
+      }
+      return nextIds;
+    },
+    async ensureChatAdminOrDirectMemberForE2ee(chatId: number, userId: number): Promise<void> {
+      const chatResult = await exec.execute(sql`
+        SELECT kind
+        FROM public.chats
+        WHERE id = ${chatId}
+        FOR UPDATE
+      `);
+      const chat = chatResult.rows?.[0] as { kind?: string } | undefined;
+      if (!chat) throw new DatabasePersistenceError('Чат не найден', 404);
+      const actorResult = await exec.execute(sql`
+        SELECT role, is_active
+        FROM public.users
+        WHERE id = ${userId}
+        FOR SHARE
+      `);
+      const actor = actorResult.rows?.[0] as { role?: string; is_active?: number | boolean } | undefined;
+      if (!actor || Number(actor.is_active) !== 1) {
+        throw new DatabasePersistenceError('Доступ запрещен', 403);
+      }
+      const memberResult = await exec.execute(sql`
+        SELECT role
+        FROM public.chat_members
+        WHERE chat_id = ${chatId} AND user_id = ${userId}
+        FOR UPDATE
+      `);
+      const memberRole = (memberResult.rows?.[0] as { role?: string } | undefined)?.role ?? null;
+      if (!memberRole) throw new DatabasePersistenceError('Доступ запрещен', 403);
+      if (chat.kind !== 'direct' && actor.role !== 'admin' && memberRole !== 'owner' && memberRole !== 'admin') {
+        throw new DatabasePersistenceError('Включить E2EE могут только администраторы чата', 403);
+      }
+      await exec.execute(sql`
+        UPDATE public.chats
+        SET e2ee_enabled = 1, updated_at = COALESCE(updated_at, now())
+        WHERE id = ${chatId}
+      `);
+    },
+    async isChatE2eeEnabled(chatId: number): Promise<boolean> {
+      const result = await exec.execute(sql`
+        SELECT e2ee_enabled
+        FROM public.chats
+        WHERE id = ${chatId}
+        LIMIT 1
+      `);
+      const row = result.rows?.[0] as { e2ee_enabled?: number | boolean } | undefined;
+      return Boolean(row && Number(row.e2ee_enabled) === 1);
     },
     async upsertNotification(n: NotificationRecord): Promise<void> {
       await exec

@@ -18,7 +18,14 @@ import {
 import { requireUser, sanitizeText, type AuthenticatedRequest } from './auth.ts';
 import { schedulePersistenceFlush } from './backup.ts';
 import { createChatMessage } from './chat.ts';
-import { createChatWithMembersTx, hydrateChatsForUserFromDb, isDbPersistenceActive } from './db/repository.ts';
+import {
+  createChatWithMembersTx,
+  fetchChatAndMembersFromDb,
+  hydrateChatsForUserFromDb,
+  isDbPersistenceActive,
+  listUserChatIdsFromDb,
+  queryChatMessagesWithAccessFromDb,
+} from './db/repository.ts';
 import { logAction } from './logging.ts';
 import {
   db,
@@ -344,20 +351,49 @@ graphqlRouter.post('/', requireUser, async (req: AuthenticatedRequest, res: Resp
     },
     chats: async (args: { archived?: number }) => {
       if (isDbPersistenceActive()) {
-        await hydrateChatsForUserFromDb(userId);
+        let chatIds: number[];
+        try {
+          chatIds = await listUserChatIdsFromDb(userId) ?? [];
+        } catch {
+          throw new Error('Не удалось проверить доступ к чатам');
+        }
+        for (const chatId of chatIds) {
+          if (!db.chats.has(chatId)) await fetchChatAndMembersFromDb(chatId);
+        }
+        const arch = args.archived ? 1 : 0;
+        return chatIds
+          .map((id) => db.chats.get(id))
+          .filter((c): c is NonNullable<typeof c> => Boolean(c && c.is_archived === arch));
       }
+      await hydrateChatsForUserFromDb(userId);
       const arch = args.archived ? 1 : 0;
       const chatIds = getUserChatIds(userId);
       return Array.from(chatIds)
         .map((id) => db.chats.get(id))
         .filter((c): c is NonNullable<typeof c> => Boolean(c && c.is_archived === arch));
     },
-    messages: (args: { chatId: number; limit?: number }) => {
+    messages: async (args: { chatId: number; limit?: number }) => {
+      const lim = Math.min(200, Math.max(1, args.limit || 50));
+      if (isDbPersistenceActive()) {
+        try {
+          const result = await queryChatMessagesWithAccessFromDb({
+            chatId: args.chatId,
+            limit: lim,
+            beforeId: null,
+            order: 'desc',
+          }, userId);
+          if (!result) throw new Error('Не удалось проверить доступ к чату');
+          if (!result.allowed) throw new Error('Доступ запрещен');
+          return [...result.messages].reverse();
+        } catch (error) {
+          if (error instanceof Error && error.message === 'Доступ запрещен') throw error;
+          throw new Error('Не удалось проверить доступ к чату');
+        }
+      }
       const isAdmin = db.users.get(userId)?.role === 'admin';
       if (!isChatMember(args.chatId, userId) && !isAdmin) {
         throw new Error('Доступ запрещен');
       }
-      const lim = Math.min(200, Math.max(1, args.limit || 50));
       return getChatMessages(args.chatId)
         .filter((m) => !m.is_deleted)
         .slice(-lim);

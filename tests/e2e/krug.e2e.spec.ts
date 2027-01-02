@@ -51,12 +51,61 @@ test.describe('Krug E2E Flows', () => {
     await page.click('#modalBody button:has-text("Отправить")');
     await expect(page.locator('#messages')).toContainText('note.txt');
 
-    // Offline queue simulation
+    // Offline queue simulation (KR-Q-03: queue persistence, drain, server id, reload & exact-once delivery)
+    const offlineText = `Офлайн сообщение ${suffix}`;
+    const offlinePosts: Array<{ status: number; id: number | null; body: string }> = [];
+    const onOfflinePost = async (res: import('@playwright/test').Response) => {
+      if (res.request().method() === 'POST' && /\/chats\/\d+\/messages$/.test(res.url())) {
+        const postData = res.request().postData() || '';
+        if (postData.includes(offlineText)) {
+          let serverId: number | null = null;
+          try {
+            const json = await res.json();
+            const candidate = json?.id ?? json?.message?.id;
+            serverId = Number.isInteger(candidate) && candidate > 0 ? candidate : null;
+          } catch {
+            serverId = null;
+          }
+          offlinePosts.push({ status: res.status(), id: serverId, body: offlineText });
+        }
+      }
+    };
+    page.on('response', onOfflinePost);
+
     await page.context().setOffline(true);
-    await page.fill('#msgInput', 'Офлайн сообщение');
+    await page.fill('#msgInput', offlineText);
     await page.click('#composer button[type="submit"]');
+    const queuedWhileOffline = await page.evaluate((text) => {
+      const queues = Object.keys(localStorage)
+        .filter((k) => k.startsWith('krug_offline_queue_'))
+        .map((k) => JSON.parse(localStorage.getItem(k) || '[]'));
+      return queues.flat().filter((item) => item?.payload?.body === text).length;
+    }, offlineText);
+    expect(queuedWhileOffline).toBe(1);
+    await expect(page.locator('#offlineBanner')).toContainText('в очереди сообщений: 1');
+
     await page.context().setOffline(false);
-    await expect(page.locator('#messages')).toContainText('Офлайн сообщение', { timeout: 10_000 });
+    await expect(page.locator('#messages')).toContainText(offlineText, { timeout: 10_000 });
+    await expect.poll(() => offlinePosts.length, { timeout: 10_000 }).toBe(1);
+    expect(offlinePosts[0].status).toBe(200);
+    expect(offlinePosts[0].id).not.toBeNull();
+
+    // Queue drained cleanly and offline banner hidden
+    const remainingQueued = await page.evaluate(() => {
+      return Object.keys(localStorage)
+        .filter((k) => k.startsWith('krug_offline_queue_'))
+        .reduce((sum, k) => sum + JSON.parse(localStorage.getItem(k) || '[]').length, 0);
+    });
+    expect(remainingQueued).toBe(0);
+    await expect(page.locator('#offlineBanner')).not.toBeVisible();
+    await expect(page.locator('.msg-body', { hasText: offlineText })).toHaveCount(1);
+
+    // Reload persistence & exact-once check
+    await page.reload();
+    await expect(page.locator('#app')).toBeVisible({ timeout: 10_000 });
+    await page.locator('.chat-item', { hasText: `E2E Чат ${suffix}` }).first().click();
+    await expect(page.locator('.msg-body', { hasText: offlineText })).toHaveCount(1, { timeout: 10_000 });
+    page.off('response', onOfflinePost);
 
     // 2FA setup flow in Profile modal
     await page.click('#profileBtn');

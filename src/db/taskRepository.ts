@@ -155,6 +155,7 @@ export async function getTaskChatAccessFromPostgres(
   chatId: number,
   userId: number
 ): Promise<PostgresTaskChatAccess | null> {
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(userId) || userId <= 0) return null;
   try {
     const result = await pool.query(
       `SELECT c.id, c.kind, c.title, cm.role AS member_role,

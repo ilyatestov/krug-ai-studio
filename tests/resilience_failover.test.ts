@@ -6,6 +6,14 @@ import { after, before, describe, it } from 'node:test';
 import { createApp } from '../server.ts';
 import { cacheClear, initRedisClient, redis } from '../src/cache.ts';
 import { attachPoolErrorHandlers, pool } from '../src/db/index.ts';
+import {
+  isChatAdminFromDb,
+  isChatMemberFromDb,
+  isChatMemberOrAdminFromDb,
+  listChatMemberIdsFromDb,
+  listChatMembersWithAccessFromDb,
+} from '../src/db/repoReadQueries.ts';
+import { getTaskChatAccessFromPostgres } from '../src/db/taskRepository.ts';
 import { RedisRespClient } from '../src/redis.ts';
 import { resetStore } from '../src/store.ts';
 import { getRecentTraces, resetTelemetryForTests } from '../src/telemetry.ts';
@@ -426,6 +434,64 @@ describe('Stage 1 Resilience, Failover & Load Verification', () => {
       assert.equal(fakeClient.listenerCount('error'), 0);
     } finally {
       console.warn = origWarn;
+    }
+  });
+
+  it('stage 57: chat ACL and task access DB helpers fail closed on invalid IDs without querying PostgreSQL', async () => {
+    const savedEnv = {
+      SQL_HOST: process.env['SQL_HOST'],
+      SQL_USER: process.env['SQL_USER'],
+      SQL_PASSWORD: process.env['SQL_PASSWORD'],
+      SQL_DB_NAME: process.env['SQL_DB_NAME'],
+      KRUG_ENABLE_DB_TESTS: process.env['KRUG_ENABLE_DB_TESTS'],
+    };
+    const origQuery = pool.query;
+    const origConnect = pool.connect;
+    let dbCalls = 0;
+    (pool as unknown as { query: () => never }).query = () => {
+      dbCalls += 1;
+      throw new Error('pool.query must not be called for invalid IDs');
+    };
+    (pool as unknown as { connect: () => never }).connect = () => {
+      dbCalls += 1;
+      throw new Error('pool.connect must not be called for invalid IDs');
+    };
+    try {
+      process.env['SQL_HOST'] = '127.0.0.1';
+      process.env['SQL_USER'] = 'u';
+      process.env['SQL_PASSWORD'] = 'p';
+      process.env['SQL_DB_NAME'] = 'd';
+      process.env['KRUG_ENABLE_DB_TESTS'] = '1';
+
+      for (const badId of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+        assert.equal(await isChatMemberOrAdminFromDb(badId, 1), false);
+        assert.equal(await isChatMemberOrAdminFromDb(1, badId), false);
+        assert.equal(await isChatMemberFromDb(badId, 1), false);
+        assert.equal(await isChatMemberFromDb(1, badId), false);
+        assert.equal(await isChatAdminFromDb(badId, 1), false);
+        assert.equal(await isChatAdminFromDb(1, badId), false);
+        assert.deepEqual(await listChatMemberIdsFromDb(badId), []);
+        assert.deepEqual(await listChatMembersWithAccessFromDb(badId, 1), {
+          allowed: false,
+          viewerIsAdmin: false,
+          members: [],
+        });
+        assert.deepEqual(await listChatMembersWithAccessFromDb(1, badId), {
+          allowed: false,
+          viewerIsAdmin: false,
+          members: [],
+        });
+        assert.equal(await getTaskChatAccessFromPostgres(badId, 1), null);
+        assert.equal(await getTaskChatAccessFromPostgres(1, badId), null);
+      }
+      assert.equal(dbCalls, 0);
+    } finally {
+      pool.query = origQuery;
+      pool.connect = origConnect;
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     }
   });
 });

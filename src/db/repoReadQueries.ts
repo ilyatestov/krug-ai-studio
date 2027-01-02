@@ -466,6 +466,7 @@ export async function listUserChatIdsFromDb(userId: number): Promise<number[] | 
 
 export async function isChatMemberOrAdminFromDb(chatId: number, userId: number): Promise<boolean | null> {
   if (!useAuthoritativePostgresReads()) return null;
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(userId) || userId <= 0) return false;
   try {
     return await pgDb.transaction(async (tx) => {
       const actorResult = await tx.execute(sql`
@@ -501,6 +502,7 @@ export async function isChatMemberOrAdminFromDb(chatId: number, userId: number):
 
 export async function isChatMemberFromDb(chatId: number, userId: number): Promise<boolean | null> {
   if (!useAuthoritativePostgresReads()) return null;
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(userId) || userId <= 0) return false;
   try {
     const rows = await pgDb.select({ userId: chatMembers.userId })
       .from(chatMembers)
@@ -514,6 +516,7 @@ export async function isChatMemberFromDb(chatId: number, userId: number): Promis
 
 export async function isChatAdminFromDb(chatId: number, userId: number): Promise<boolean | null> {
   if (!useAuthoritativePostgresReads()) return null;
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(userId) || userId <= 0) return false;
   try {
     return await pgDb.transaction(async (tx) => {
       const actorResult = await tx.execute(sql`
@@ -551,6 +554,7 @@ export async function isChatAdminFromDb(chatId: number, userId: number): Promise
 
 export async function listChatMemberIdsFromDb(chatId: number): Promise<number[] | null> {
   if (!useAuthoritativePostgresReads()) return null;
+  if (!Number.isInteger(chatId) || chatId <= 0) return [];
   try {
     const rows = await pgDb.select({ userId: chatMembers.userId })
       .from(chatMembers)
@@ -897,6 +901,9 @@ export async function listChatMembersWithAccessFromDb(
   privacy_online_visible: number;
 }> } | null> {
   if (!useAuthoritativePostgresReads() || getCustomDbBackendForTests()) return null;
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(userId) || userId <= 0) {
+    return { allowed: false, viewerIsAdmin: false, members: [] };
+  }
   try {
     return await pgDb.transaction(async (tx) => {
       const actorResult = await tx.execute(sql`

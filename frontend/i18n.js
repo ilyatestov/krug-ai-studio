@@ -1,4 +1,4 @@
-import { CORE_RU_TO_EN } from './i18n-dict.js';
+import { CORE_RU_TO_EN, DYNAMIC_RU_TO_EN } from './i18n-dict.js';
 import { MODALS_RU_TO_EN } from './i18n-dict-modals.js';
 
 export const LANG_STORAGE_KEY = 'krug_lang';
@@ -240,9 +240,6 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^Чат:\s*([\s\S]+)$/);
   if (m) return `Chat: ${m[1]}`;
 
-  m = trimmed.match(/^Отправка:\s*([\s\S]+)$/);
-  if (m) return `Scheduled for: ${m[1]}`;
-
   m = trimmed.match(/^(Группа|Тема|Личный|Канал|Тематический чат|Групповой чат)\s*·\s*участников:\s*(\d+)$/);
   if (m) return `${RU_TO_EN[m[1]] || m[1]} · members: ${m[2]}`;
 
@@ -279,6 +276,10 @@ export function translateDynamic(trimmed) {
   m = trimmed.match(/^Сводка обсуждений(?:\s*·\s*([\s\S]+))?$/);
   if (m) return m[1] ? `Discussion summary · ${m[1]}` : 'Discussion summary';
   if ((m = trimmed.match(/^Удалено сообщений:\s*(\d+)$/))) return `Deleted messages: ${m[1]}`;
+  if ((m = trimmed.match(/^Удалено устаревших сообщений:\s*(\d+)$/))) return `Deleted expired messages: ${m[1]}`;
+  if ((m = trimmed.match(/^Удалено файлов:\s*(\d+)$/))) return `Deleted files: ${m[1]}`;
+  if ((m = trimmed.match(/^Переслано в «([\s\S]+)»$/))) return `Forwarded to "${m[1]}"`;
+  if ((m = trimmed.match(/^([\s\S]*?)\(изм\.\)([\s✓]*)$/))) return `${m[1]}(edited)${m[2]}`;
   if ((m = trimmed.match(/^Открыть тред:\s*(\d+)\s*(?:ответ|ответа|ответов)$/))) {
     return `Open thread: ${m[1]} ${Number(m[1]) === 1 ? 'reply' : 'replies'}`;
   }
@@ -314,6 +315,9 @@ export function translateDynamic(trimmed) {
     return `Confirm ${verb}?`;
   }
 
+  for (const [re, rep] of DYNAMIC_RU_TO_EN) {
+    if (re.test(trimmed)) return trimmed.replace(re, rep);
+  }
   const sized = trimmed.replace(/\b(\d+(?:[.,]\d+)?)\s+(Б|КБ|МБ|ГБ)(?=[\s·),]|$)/g, (_, n, u) => `${n} ${{ Б: 'B', КБ: 'KB', МБ: 'MB', ГБ: 'GB' }[u]}`);
   if (sized !== trimmed) return sized;
 

@@ -347,6 +347,11 @@ describe('Frontend RU/EN i18n (Stage 14)', () => {
       translatePhrase('Использовано: 0 из 100 МБ (0%) · Срок хранения: бессрочно', 'en'),
       'Used: 0 of 100 MB (0%) · Retention: unlimited'
     );
+    assert.equal(translatePhrase('04:36 (изм.)', 'en'), '04:36 (edited)');
+    assert.equal(translatePhrase('04:36 (изм.) ✓', 'en'), '04:36 (edited) ✓');
+    assert.equal(translatePhrase('Удалено устаревших сообщений: 14', 'en'), 'Deleted expired messages: 14');
+    assert.equal(translatePhrase('Удалено файлов: 5', 'en'), 'Deleted files: 5');
+    assert.equal(translatePhrase('Переслано в «Команда»', 'en'), 'Forwarded to "Команда"');
 
     const attrs = (initial: Record<string, string>) => {
       const m = new Map(Object.entries(initial));
@@ -399,5 +404,83 @@ describe('Frontend RU/EN i18n (Stage 14)', () => {
     applyLanguage('ru', fakeDoc as unknown as Document);
     assert.equal(staticOptText.nodeValue, 'Медиа', 'known static filter <option> must restore to RU');
     assert.equal(userOptText.nodeValue, 'Команда');
+  });
+
+  it('translates DYNAMIC_RU_TO_EN templates from exhaustive template-literal sweep (Stage 49)', async () => {
+    const { translatePhrase } = await import('../frontend/i18n.js');
+    const cases: Array<[string, string]> = [
+      ['Показать ранние сообщения (в памяти: 25)', 'Show earlier messages (in memory: 25)'],
+      ['Alice печатает…', 'Alice is typing…'],
+      ['Alice записывает голосовое…', 'Alice is recording a voice message…'],
+      ['Нет соединения с сервером — в очереди сообщений: 4', 'Offline — queued messages: 4'],
+      ['Отправлено: 3, отклонено сервером: 1', 'Sent: 3, rejected by server: 1'],
+      ['Не удалось отправить отложенные сообщения (2) — отклонено сервером', 'Could not send queued messages (2) — rejected by server'],
+      ['Один вариант · Завершен', 'Single choice · Closed'],
+      ['Опрос · Один вариант · Завершен', 'Poll · Single choice · Closed'],
+      ['Опрос · Несколько вариантов · Завершен', 'Poll · Multiple choice · Closed'],
+      ['Точно закрыть опрос?', 'Close poll?'],
+      ['Ошибка загрузки (502)', 'Upload error (502)'],
+      ['Новых: 2 · всего: 10', 'New: 2 · total: 10'],
+      ['Всего: 10 · все прочитаны', 'Total: 10 · all read'],
+      ['Сообщения (7)', 'Messages (7)'],
+      ['Закрыл(а): Alice', 'Completed by: Alice'],
+      ['Переслать сообщений: 3', 'Forward messages: 3'],
+      ['Выбрано сообщений: 3', 'Selected messages: 3'],
+      ['Вы присоединились к «Design»', 'You joined "Design"'],
+      ['Вариант 4', 'Option 4'],
+      ['Ключ устройства готов (#9)', 'Device key ready (#9)'],
+      ['Запланировано на 12.01 10:00', 'Scheduled for 12.01 10:00'],
+      ['Запланировано на 2 янв., 07:20', 'Scheduled for Jan 2, 07:20'],
+      ['Отправка: 2 янв., 07:20', 'Scheduled for: Jan 2, 07:20'],
+      ['Отправка: 15 сент., 09:00', 'Scheduled for: Sep 15, 09:00'],
+      ['Секрет TOTP: ABCDEF', 'TOTP secret: ABCDEF'],
+      ['Подписок: 2, отправлено: 2', 'Subscriptions: 2, delivered: 2'],
+      ['Восстановлено из версии v3', 'Restored from version v3'],
+      ['Участник @bob удалён', 'Member @bob removed'],
+      ['Участник @bob добавлен', 'Member @bob added'],
+      ['Рабочие пространства (4)', 'Workspaces (4)'],
+      ['Аудит организации (12)', 'Organization audit (12)'],
+      ['Бот Helper удалён из чата', 'Bot Helper removed from chat'],
+      ['Бот Helper добавлен в чат', 'Bot Helper added to chat'],
+      ['Права: read · Лимит: 30/мин · Команды: /help', 'Permissions: read · Limit: 30/min · Commands: /help'],
+      ['Команда /ping', 'Command /ping'],
+      ['Сохранено: backup.zip', 'Saved: backup.zip'],
+      ['Роль alice: admin', 'Role for alice: admin'],
+      ['Завершено сессий: 2', 'Revoked sessions: 2'],
+      ['Сессия #42 завершена', 'Session #42 revoked'],
+      ['Админ (admin): 12 прав', 'Админ (admin): 12 permissions'],
+      ['Пользователь #7', 'User #7'],
+      ['Кэш: 90% попаданий (9 / 1) · Запросы: 42 · RAM: 54.2 МБ · Рендер: 1.3 мс', 'Cache: 90% hit (9 / 1) · Requests: 42 · RAM: 54.2 MB · Render: 1.3 ms'],
+      ['Summary\n\n(Проанализировано сообщений: 18)', 'Summary\n\n(Messages analyzed: 18)'],
+      ['Все AI-функции отключены по умолчанию, работают только по явному согласию и строго соблюдают права доступа к чатам и E2EE.', 'All AI features are off by default, work only with explicit opt-in consent, and strictly respect chat access and E2EE permissions.'],
+      ['AI-сервис на сервере не настроен. Обратитесь к администратору сервера.', 'The AI service is not configured on this server. Contact your server administrator.'],
+      ['немецкий', 'German'],
+      ['французский', 'French'],
+      ['испанский', 'Spanish'],
+      ['украинский', 'Ukrainian'],
+      ['китайский', 'Chinese'],
+      ['японский', 'Japanese'],
+      ['турецкий', 'Turkish'],
+      ['По запросу ничего не найдено.', 'No matching results found.'],
+      ['Отменить', 'Cancel'],
+      ['ошибка', 'error'],
+      ['slug (например, deploy_bot)', 'slug (e.g., deploy_bot)'],
+      ['slug (например, acme-corp)', 'slug (e.g., acme-corp)'],
+      ['AI-функции', 'AI features'],
+      ['URL вебхука (необязательно)', 'Webhook URL (optional)'],
+      ['Slash-команды (через запятую)', 'Slash commands (comma-separated)'],
+      ['Не удалось загрузить уведомления', 'Failed to load notifications'],
+      ['· Переподключение…', '· Reconnecting…'],
+      ['alice [заблок.]', 'alice [blocked]'],
+      ['alice (admin) · 127.0.0.1 · Chrome · текущая', 'alice (admin) · 127.0.0.1 · Chrome · current'],
+      ['Deploy (@deploy_bot) [выкл]', 'Deploy (@deploy_bot) [off]'],
+      ['Alice · без звука, экран', 'Alice · muted, screen'],
+      ['Alice · без звука', 'Alice · muted'],
+      ['Alice · экран', 'Alice · screen'],
+      ['Вы · без звука', 'You · muted'],
+    ];
+    for (const [ru, en] of cases) {
+      assert.equal(translatePhrase(ru, 'en'), en, `Mismatch for: ${ru}`);
+    }
   });
 });

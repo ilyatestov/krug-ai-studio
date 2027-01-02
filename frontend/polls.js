@@ -113,7 +113,7 @@ export function createPollCardRenderer({
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'secondary sm poll-close-btn';
-      wireInlineConfirm(closeBtn, 'Завершить опрос', 'Точно завершить?', async () => {
+      wireInlineConfirm(closeBtn, 'Завершить опрос', 'Точно закрыть опрос?', async () => {
         const currentChatId = getCurrentChatId();
         if (!currentChatId) return false;
         try {
